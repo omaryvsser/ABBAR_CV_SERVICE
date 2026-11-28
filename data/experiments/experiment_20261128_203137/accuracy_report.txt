@@ -1,0 +1,74 @@
+================================================================================
+AABAR CV - Experiment Accuracy & Gaze Evaluation Report
+================================================================================
+
+--- EXPERIMENT OVERVIEW ---
+Experiment ID:           experiment_20261128_203137
+Date & Time:             2026-11-28 20:32:15
+Screen Resolution:       1920x1080 (Diagonal: 2202.9 px)
+Calibration Model:       LINEAR
+Normalization Method:    StandardScaler
+Training Samples:        9 targets (273 accepted frames)
+Validation Status:       COMPLETED
+Validation Trials:       9 valid / 9 planned (0 rejected, 0.0% rej rate)
+
+--- MAIN RESULTS (INDEPENDENT VALIDATION DATA ONLY) ---
+Accuracy within 2%   :    0.0% (0/9 trials, <= 44.1 px)
+Accuracy within 5%   :   11.1% (1/9 trials, <= 110.1 px)
+Accuracy within 10%  :   44.4% (4/9 trials, <= 220.3 px)
+Target Selection Accuracy:  11.1% (1 hits, 8 misses / 9 valid trials)
+Average Prediction Error:  238.6 pixels (10.8% of screen diagonal)
+Rejected Trial Rate:         0.0% (0/9 attempted)
+Target Boundary Tested:    Button Box (200x150 px)
+
+--- DETAILED PREDICTION ERROR METRICS ---
+Mean Euclidean Error:    238.6 px (10.8% diagonal | 0.1688 norm)
+Median Euclidean Error:  222.4 px (10.1% diagonal | 0.1755 norm)
+Maximum Euclidean Error: 546.7 px (24.8% diagonal | 0.3213 norm)
+90th Percentile Error:   416.1 px
+X-Axis Error (MAE / RMSE): MAE_X = 174.4 px (0.0909) | RMSE_X = 225.7 px (0.1176)
+Y-Axis Error (MAE / RMSE): MAE_Y = 144.1 px (0.1334) | RMSE_Y = 156.1 px (0.1445)
+Valid vs Rejected Trials:  Valid = 9 | Rejected/Invalid = 0 | Successful Hits = 1 | Failed Selections = 8
+
+--- MODEL TRAINING PERFORMANCE VS INDEPENDENT VALIDATION ---
+Calibration Training Error (Fit Only): Mean = 36.2 px | MAE_X = 0.0150 | MAE_Y = 0.0158
+Independent Validation Accuracy:       Target Hit = 11.1% | Within 5% = 11.1% | Mean Error = 238.6 px
+
+--- DIRECTION ACCURACY (LEFT / RIGHT / CENTER / UP / DOWN) ---
+  Direction    | Valid/Rej | Sel Acc  | Within 5%  | Mean Err (px) | Bias (X, Y) px
+  ------------------------------------------------------------------------
+  LEFT         |    3/0    |  33.3%  |   33.3%   | 168.8         | (-136.9, +91.4)
+  RIGHT        |    3/0    |   0.0%  |    0.0%   | 384.2         | (-319.7, +198.0)
+  CENTER       |    1/0    |   0.0%  |    0.0%   | 127.5         | (+0.8, +127.5)
+  UP           |    3/0    |   0.0%  |    0.0%   | 229.7         | (-141.3, +180.5)
+  DOWN         |    3/0    |  33.3%  |   33.3%   | 255.4         | (-221.6, +112.9)
+
+--- SCREEN REGION ACCURACY (ROWS / COLUMNS / EDGES) ---
+  Region           | Valid/Rej | Sel Acc  | Within 5%  | Mean Err (px) | Bias (X, Y) px
+  ----------------------------------------------------------------------------
+  top_row          |    3/0    |   0.0%  |    0.0%   | 229.7         | (-141.3, +180.5)
+  middle_row       |    3/0    |   0.0%  |    0.0%   | 230.8         | (-159.8, +138.8)
+  bottom_row       |    3/0    |  33.3%  |   33.3%   | 255.4         | (-221.6, +112.9)
+  left_column      |    3/0    |  33.3%  |   33.3%   | 168.8         | (-136.9, +91.4)
+  center_column    |    3/0    |   0.0%  |    0.0%   | 162.8         | (-66.2, +142.8)
+  right_column     |    3/0    |   0.0%  |    0.0%   | 384.2         | (-319.7, +198.0)
+  edge_regions     |    8/0    |  12.5%  |   12.5%   | 252.5         | (-196.2, +146.2)
+  center_region    |    1/0    |   0.0%  |    0.0%   | 127.5         | (+0.8, +127.5)
+
+--- PER-TARGET PERFORMANCE ---
+  Target Name        | Valid/Rej | Hits/Valid | Sel Acc  | Mean Err (px) | Bias (X, Y) px
+  ----------------------------------------------------------------------------
+  val_bottom_center  |    1/0    |    0/1     | 0.0%     | 122.7         | (-66.3, +103.2)
+  val_bottom_left    |    1/0    |    1/1     | 100.0%   | 96.9          | (-87.6, +41.3)
+  val_bottom_right   |    1/0    |    0/1     | 0.0%     | 546.7         | (-510.9, +194.4)
+  val_center         |    1/0    |    0/1     | 0.0%     | 127.5         | (+0.8, +127.5)
+  val_middle_left    |    1/0    |    0/1     | 0.0%     | 181.2         | (-169.4, +64.2)
+  val_middle_right   |    1/0    |    0/1     | 0.0%     | 383.5         | (-310.9, +224.6)
+  val_top_center     |    1/0    |    0/1     | 0.0%     | 238.4         | (-133.0, +197.8)
+  val_top_left       |    1/0    |    0/1     | 0.0%     | 228.2         | (-153.8, +168.7)
+  val_top_right      |    1/0    |    0/1     | 0.0%     | 222.4         | (-137.3, +175.0)
+
+--- SIMPLE EXPLANATION ---
+Status: [COMPLETED]. The system successfully predicted gaze positions inside the target boundaries in 1 out of 9 valid trials (11.1%). Its average prediction error was 238.6 pixels (median: 222.4 px, 10.8% of the screen diagonal), and 11.1% of valid trials fell within 5% of the screen diagonal (1 out of 9). Weakest direction observed: RIGHT (mean error 384.2 px); weakest screen region: right_column (mean error 384.2 px). This experiment performed better than the previous validated experiment (experiment_20261127_190029) according to the independent validation results (average error changed from 362.4 px to 238.6 px (34.2% error reduction); target selection accuracy changed from 0.0% to 11.1% (+11.1 percentage points)).
+
+================================================================================

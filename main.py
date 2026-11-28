@@ -205,6 +205,16 @@ def parse_args() -> argparse.Namespace:
         help="Launch interactive Phase 4 Dwell Selection manual testing mode with AAC target grid",
     )
     parser.add_argument(
+        "--blink",
+        action="store_true",
+        help="Enable Phase 1 Eye Blink Detection Module on startup",
+    )
+    parser.add_argument(
+        "--blink-demo",
+        action="store_true",
+        help="Launch interactive Phase 1 Eye Blink Detection manual testing & diagnostic HUD mode",
+    )
+    parser.add_argument(
         "--compare-experiments",
         type=str,
         nargs="+",
@@ -338,6 +348,8 @@ def main() -> int:
         config.dwell.dwell_duration_ms = args.dwell_time
     if args.cooldown_time is not None:
         config.dwell.cooldown_duration_ms = args.cooldown_time
+    if args.blink or args.blink_demo:
+        config.blink.enabled = True
 
     model_file = Path(config.landmarker.model_path)
     if not model_file.exists():
@@ -363,6 +375,12 @@ def main() -> int:
         else "Disabled (Press 'd' to toggle)"
     )
     print(f" Dwell Engine:     {dwell_status}")
+    blink_status = (
+        f"Enabled ({config.blink.mode}, EAR closing: {config.blink.ear_closing_threshold:.2f}, closed: {config.blink.ear_closed_threshold:.2f})"
+        if config.blink.enabled
+        else "Disabled (Press 'b' to toggle)"
+    )
+    print(f" Blink Engine:     {blink_status}")
     if config.screen.validation_target_width_px is not None and config.screen.validation_target_height_px is not None:
         boundary_str = f"Button Box ({config.screen.validation_target_width_px:.0f}x{config.screen.validation_target_height_px:.0f} px)"
     elif config.screen.validation_target_radius_px is not None:
@@ -370,7 +388,7 @@ def main() -> int:
     else:
         boundary_str = "Rendered Circle (22 display px / ~33 px)"
     print(f" Target Boundary:  {boundary_str}")
-    print(" Controls:         's' = Calib+Val | 't' = Val | 'd' = Dwell | '1'-'4' = AAC Targets | 'x' = Reset Dwell | 'q'/ESC = Exit")
+    print(" Controls:         's' = Calib+Val | 't' = Val | 'd' = Dwell | 'b' = Blink | '1'-'4' = AAC Targets | 'x' = Reset Dwell | 'q'/ESC = Exit")
     print("=" * 65 + "\n")
 
     try:
@@ -515,6 +533,9 @@ def main() -> int:
                 elif key in (ord("d"), ord("D")):
                     is_en = pipeline.toggle_dwell_selection()
                     logger.info(f"Dwell Selection Engine toggled: {'ENABLED' if is_en else 'DISABLED'}")
+                elif key in (ord("b"), ord("B")):
+                    is_en = pipeline.toggle_blink_detection()
+                    logger.info(f"Blink Detection Engine toggled: {'ENABLED' if is_en else 'DISABLED'}")
                 elif key in (ord("x"), ord("X")):
                     if pipeline.dwell_engine is not None:
                         pipeline.dwell_engine.reset()

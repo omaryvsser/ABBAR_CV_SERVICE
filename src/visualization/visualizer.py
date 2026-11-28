@@ -83,6 +83,7 @@ class CVVisualizer:
         screen_validator: Optional[Any] = None,
         dwell_snapshot: Optional[Any] = None,
         dwell_engine: Optional[Any] = None,
+        blink_snapshot: Optional[Any] = None,
     ) -> np.ndarray:
         """
         Draw tracking elements, overlays, gaze badge, radar, and performance HUD.
@@ -206,6 +207,10 @@ class CVVisualizer:
             and getattr(dwell_engine, "enabled", False)
         ):
             self._draw_dwell_overlay(canvas, dwell_snapshot, dwell_engine, w, h)
+
+        # 6d. Phase 1: Eye-Blink Detection Diagnostic Overlay
+        if not is_screen_task_active and blink_snapshot is not None:
+            self._draw_blink_indicator(canvas, blink_snapshot, w, h)
 
         # 7. Top Information HUD (compact single-strip during active calibration/validation)
         self._draw_hud(
@@ -1272,3 +1277,84 @@ class CVVisualizer:
 
                 cv2.circle(img, (cur_px, cur_py), 4, cursor_color, -1, lineType=cv2.LINE_AA)
                 cv2.circle(img, (cur_px, cur_py), 10, cursor_color, 1, lineType=cv2.LINE_AA)
+
+    def _draw_blink_indicator(
+        self,
+        img: np.ndarray,
+        blink_snapshot: Any,
+        w: int,
+        h: int,
+    ) -> None:
+        """
+        Render real-time Phase 1 Eye Blink Detection diagnostic HUD overlay.
+        """
+        st = getattr(blink_snapshot, "state", None)
+        st_val = getattr(st, "value", str(st))
+        l_ear = getattr(blink_snapshot, "left_ear", None)
+        r_ear = getattr(blink_snapshot, "right_ear", None)
+        c_ear = getattr(blink_snapshot, "combined_ear", None)
+        has_blink = bool(getattr(blink_snapshot, "has_blink", False))
+        total_blinks = int(getattr(blink_snapshot, "total_blinks_count", 0))
+        dur_ms = float(getattr(blink_snapshot, "closure_duration_ms", 0.0))
+        ev = getattr(blink_snapshot, "blink_event", None)
+
+        font = cv2.FONT_HERSHEY_SIMPLEX
+
+        # Box dimensions (top-center, just beneath top header strip)
+        pill_w = 400
+        pill_h = 32
+        px1 = int((w - pill_w) / 2)
+        py1 = 58
+        px2 = px1 + pill_w
+        py2 = py1 + pill_h
+
+        # Determine theme color based on blink state
+        if has_blink or st_val == "BLINK_DETECTED":
+            bg_color = (20, 180, 60)
+            border_color = (0, 255, 120)
+            text_color = (255, 255, 255)
+            st_text = "BLINK DETECTED!"
+        elif st_val == "CLOSED":
+            bg_color = (20, 50, 120)
+            border_color = (0, 165, 255)
+            text_color = (0, 220, 255)
+            st_text = f"CLOSED ({dur_ms:.0f}ms)"
+        elif st_val in ("CLOSING", "OPENING"):
+            bg_color = (20, 70, 90)
+            border_color = (0, 230, 255)
+            text_color = (0, 240, 255)
+            st_text = f"{st_val} ({dur_ms:.0f}ms)"
+        elif st_val == "TRACKING_LOST":
+            bg_color = (30, 20, 20)
+            border_color = (70, 70, 220)
+            text_color = (120, 120, 240)
+            st_text = "TRACKING LOST"
+        else:  # OPEN
+            bg_color = (22, 28, 38)
+            border_color = (100, 130, 160)
+            text_color = (220, 230, 240)
+            st_text = "OPEN"
+
+        # Alpha blend background pill
+        if 0 <= py1 < py2 <= h and 0 <= px1 < px2 <= w:
+            sub = img[py1:py2, px1:px2]
+            overlay = sub.copy()
+            cv2.rectangle(sub, (0, 0), (pill_w, pill_h), bg_color, -1)
+            cv2.addWeighted(sub, 0.75, overlay, 0.25, 0, sub)
+            cv2.rectangle(img, (px1, py1), (px2, py2), border_color, 2 if has_blink else 1, lineType=cv2.LINE_AA)
+
+            # Left side: EAR stats
+            l_str = f"{l_ear:.2f}" if l_ear is not None else "--"
+            r_str = f"{r_ear:.2f}" if r_ear is not None else "--"
+            ear_label = f"L:{l_str} R:{r_str}"
+            cv2.putText(img, ear_label, (px1 + 10, py1 + 21), font, 0.42, (180, 200, 215), 1, cv2.LINE_AA)
+
+            # Center: State badge
+            (tw, th), _ = cv2.getTextSize(st_text, font, 0.46, 1)
+            tx = px1 + int((pill_w - tw) / 2)
+            cv2.putText(img, st_text, (tx, py1 + 21), font, 0.46, text_color, 1 if not has_blink else 2, cv2.LINE_AA)
+
+            # Right side: Total count
+            cnt_label = f"Blinks: {total_blinks}"
+            (cw, _), _ = cv2.getTextSize(cnt_label, font, 0.42, 1)
+            cv2.putText(img, cnt_label, (px2 - cw - 10, py1 + 21), font, 0.42, (0, 230, 255), 1, cv2.LINE_AA)

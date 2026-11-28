@@ -416,6 +416,47 @@ class DwellEngineConfig(BaseModel):
     )
 
 
+class BlinkEngineConfig(BaseModel):
+    """Configuration for Phase 1 Eye Blink Detection Module."""
+
+    enabled: bool = Field(
+        default_factory=lambda: os.getenv("AABAR_BLINK_ENABLED", "false").lower() in ("true", "1", "yes"),
+        description="Whether blink detection engine is active",
+    )
+    ear_closing_threshold: float = Field(
+        default_factory=lambda: float(os.getenv("AABAR_BLINK_EAR_CLOSING", "0.22")),
+        description="EAR threshold below which eye starts CLOSING",
+    )
+    ear_closed_threshold: float = Field(
+        default_factory=lambda: float(os.getenv("AABAR_BLINK_EAR_CLOSED", "0.16")),
+        description="EAR threshold below which eye is fully CLOSED",
+    )
+    ear_opening_threshold: float = Field(
+        default_factory=lambda: float(os.getenv("AABAR_BLINK_EAR_OPENING", "0.18")),
+        description="EAR threshold above which eye starts OPENING",
+    )
+    ear_open_threshold: float = Field(
+        default_factory=lambda: float(os.getenv("AABAR_BLINK_EAR_OPEN", "0.24")),
+        description="EAR threshold above which eye is fully reopened",
+    )
+    min_blink_duration_ms: float = Field(
+        default_factory=lambda: float(os.getenv("AABAR_BLINK_MIN_MS", "50.0")),
+        description="Minimum duration in ms for valid blink",
+    )
+    max_blink_duration_ms: float = Field(
+        default_factory=lambda: float(os.getenv("AABAR_BLINK_MAX_MS", "850.0")),
+        description="Maximum duration in ms for valid blink",
+    )
+    cooldown_ms: float = Field(
+        default_factory=lambda: float(os.getenv("AABAR_BLINK_COOLDOWN_MS", "100.0")),
+        description="Refractory lockout duration in ms preventing repeat blink triggers",
+    )
+    mode: str = Field(
+        default_factory=lambda: os.getenv("AABAR_BLINK_MODE", "both_eyes"),
+        description="Operational eye mode ('both_eyes', 'either_eye', 'left_only', 'right_only')",
+    )
+
+
 class AppConfig(BaseModel):
     """Master application configuration."""
 
@@ -425,6 +466,7 @@ class AppConfig(BaseModel):
     visualization: VisualizationConfig = Field(default_factory=VisualizationConfig)
     screen: ScreenConfig = Field(default_factory=ScreenConfig)
     dwell: DwellEngineConfig = Field(default_factory=DwellEngineConfig)
+    blink: BlinkEngineConfig = Field(default_factory=BlinkEngineConfig)
 
 
 def load_config() -> AppConfig:

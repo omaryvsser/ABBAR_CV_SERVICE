@@ -68,6 +68,11 @@ from dwell import (
     DwellTarget,
     TargetManager,
 )
+from blink import (
+    BlinkConfig,
+    BlinkDetector,
+    BlinkSnapshot,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -107,6 +112,7 @@ class PipelineOutput:
     screen_calibrator: Optional[ScreenCalibrator] = None
     screen_validator: Optional[ScreenValidator] = None
     dwell: Optional[DwellSnapshot] = None
+    blink: Optional[BlinkSnapshot] = None
 
 
 class CVPipeline:
@@ -295,6 +301,36 @@ class CVPipeline:
             enabled=self.config.dwell.enabled,
         )
         self._last_dwell_snapshot: Optional[DwellSnapshot] = None
+
+        # Phase 1: Eye-Blink Detection Module
+        blink_cfg = BlinkConfig(
+            ear_closing_threshold=self.config.blink.ear_closing_threshold,
+            ear_closed_threshold=self.config.blink.ear_closed_threshold,
+            ear_opening_threshold=self.config.blink.ear_opening_threshold,
+            ear_open_threshold=self.config.blink.ear_open_threshold,
+            min_blink_duration_ms=self.config.blink.min_blink_duration_ms,
+            max_blink_duration_ms=self.config.blink.max_blink_duration_ms,
+            cooldown_ms=self.config.blink.cooldown_ms,
+            mode=self.config.blink.mode,  # type: ignore
+        )
+        self.blink_detector = BlinkDetector(
+            config=blink_cfg,
+            enabled=self.config.blink.enabled,
+        )
+        self._last_blink_snapshot: Optional[BlinkSnapshot] = None
+
+    def toggle_blink_detection(self) -> bool:
+        """Toggle active state of eye-blink detection engine. Returns new enabled status."""
+        if self.blink_detector is not None:
+            self.blink_detector.enabled = not self.blink_detector.enabled
+            self.blink_detector.reset()
+            logger.info(f"Blink Detection Engine toggled: {'ENABLED' if self.blink_detector.enabled else 'DISABLED'}")
+            return self.blink_detector.enabled
+        return False
+
+    def get_blink_snapshot(self) -> Optional[BlinkSnapshot]:
+        """Return latest live blink detection snapshot."""
+        return self._last_blink_snapshot
 
     def toggle_dwell_selection(self) -> bool:
         """Toggle active state of dwell selection engine. Returns new enabled status."""
@@ -837,6 +873,20 @@ class CVPipeline:
                 )
         self._last_dwell_snapshot = dwell_snapshot
 
+        # 8e. Phase 1: Eye-Blink Detection Module Update
+        blink_snapshot: Optional[BlinkSnapshot] = None
+        if self.blink_detector is not None and self.blink_detector.enabled:
+            raw_lms = detection_result.all_landmarks if detection_result.has_face else None
+            blink_snapshot = self.blink_detector.update(raw_lms, timestamp=now)
+            if blink_snapshot.has_blink and blink_snapshot.blink_event is not None:
+                logger.info(
+                    f"BLINK DETECTED! #{blink_snapshot.blink_event.blink_id} "
+                    f"Duration: {blink_snapshot.blink_event.duration_ms:.0f}ms, "
+                    f"Min EAR: {blink_snapshot.blink_event.min_ear:.3f}, "
+                    f"Side: {blink_snapshot.blink_event.eye_side}"
+                )
+        self._last_blink_snapshot = blink_snapshot
+
         gaze_frame_result = GazeFrameResult(
             timestamp=now,
             face_detected=detection_result.has_face,
@@ -907,6 +957,7 @@ class CVPipeline:
                 screen_validator=self.screen_validator,
                 dwell_snapshot=dwell_snapshot,
                 dwell_engine=self.dwell_engine,
+                blink_snapshot=blink_snapshot,
             )
 
         return PipelineOutput(
@@ -926,6 +977,7 @@ class CVPipeline:
             screen_calibrator=self.screen_calibrator,
             screen_validator=self.screen_validator,
             dwell=dwell_snapshot,
+            blink=blink_snapshot,
         )
 
     def close(self) -> None:
