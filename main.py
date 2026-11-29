@@ -149,9 +149,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--model-type",
         type=str,
-        choices=["auto", "polynomial", "linear", "compact_linear", "compact_polynomial"],
+        choices=["pure_decoupled_linear", "auto", "decoupled_linear", "decoupled_polynomial",
+                 "polynomial", "linear", "compact_linear", "compact_polynomial"],
         default=None,
-        help="Regression algorithm to use for gaze-to-screen mapping (default: auto)",
+        help="Regression algorithm for gaze-to-screen mapping (default: pure_decoupled_linear)",
     )
     parser.add_argument(
         "--validation-repeats",
@@ -388,7 +389,7 @@ def main() -> int:
     else:
         boundary_str = "Rendered Circle (22 display px / ~33 px)"
     print(f" Target Boundary:  {boundary_str}")
-    print(" Controls:         's' = Calib+Val | 't' = Val | 'd' = Dwell | 'b' = Blink | '1'-'4' = AAC Targets | 'x' = Reset Dwell | 'q'/ESC = Exit")
+    print(" Controls:         's' = Calib+Val | 't' = Val | 'o' = Drift fix (EXPERIMENTAL) | 'd' = Dwell | 'b' = Blink | '1'-'4' = AAC Targets | 'x' = Reset Dwell | 'q'/ESC = Exit")
     print("=" * 65 + "\n")
 
     try:
@@ -516,6 +517,16 @@ def main() -> int:
                         pipeline.start_screen_validation(reuse_active_experiment=reuse_exp)
                     else:
                         logger.warning("Cannot validate: No screen calibration model available. Press 's' first.")
+                elif key in (ord("o"), ord("O")):
+                    if pipeline.drift_corrector.is_active:
+                        logger.info("Cancelling drift correction via keypress ('o').")
+                        pipeline.cancel_drift_correction()
+                    elif pipeline.start_drift_correction():
+                        logger.info("Starting 1-point drift correction via keypress ('o'): look at the center dot.")
+                        logger.warning(
+                            "'o' drift correction is EXPERIMENTAL: in real-camera tests it made accuracy worse in "
+                            "4/5 sessions (the error is not a constant offset). Press 'o' again to cancel."
+                        )
                 elif key in (ord("y"), ord("Y")):
                     if pipeline.retry_failed_target():
                         logger.info("Retrying failed calibration/validation target via keypress ('y').")

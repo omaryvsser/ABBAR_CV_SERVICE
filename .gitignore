@@ -33,3 +33,13 @@ htmlcov/
 *.log
 logs/
 recordings/
+
+# Datasets and personal data (MPIIFaceGaze license forbids redistribution;
+# calibration profiles and experiment logs contain personal gaze data)
+data_training/
+data/calibration/
+data/experiments/
+
+# Model weights
+*.pth
+*.onnx

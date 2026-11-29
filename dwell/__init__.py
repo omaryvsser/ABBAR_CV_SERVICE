@@ -17,8 +17,15 @@ from .gaze_filter import (
     create_gaze_filter,
 )
 from .target_manager import DwellTarget, TargetManager
+from .aac_menu import AACCategory, AACItem, AACLayout, HierarchicalAACMenu, MenuEvent, MenuEventType
 
 __all__ = [
+    "AACCategory",
+    "AACItem",
+    "AACLayout",
+    "HierarchicalAACMenu",
+    "MenuEvent",
+    "MenuEventType",
     "BaseGazeFilter",
     "DwellConfig",
     "DwellEngine",

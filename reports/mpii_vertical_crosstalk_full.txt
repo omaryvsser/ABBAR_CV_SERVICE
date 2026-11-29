@@ -1,0 +1,14 @@
+per-person leak k (raw_y per raw_x): {'p00': -0.149, 'p01': -0.472, 'p02': -0.226, 'p03': -0.239, 'p04': -0.494, 'p05': -0.132, 'p06': -0.006, 'p07': -0.225, 'p08': -0.008, 'p09': -0.023, 'p10': -0.597, 'p11': -0.315, 'p12': 0.205, 'p13': -0.618, 'p14': -0.035}
+
+mean of person means
+  pdl          err  53.3 mm  |y|  35.7 mm  cell 0.416  row 0.549
+  pdl_leak     err  53.1 mm  |y|  35.6 mm  cell 0.420  row 0.553
+  y_cross_9pt  err  54.4 mm  |y|  37.1 mm  cell 0.418  row 0.551
+
+paired vs pdl (person bootstrap 95% CI)
+  pdl_leak     err_mm   -0.1451 [-0.2700, -0.0235]
+  pdl_leak     cell_hit +0.0035 [+0.0008, +0.0065]
+  pdl_leak     row_hit  +0.0037 [+0.0006, +0.0072]
+  y_cross_9pt  err_mm   +1.1212 [+0.6250, +1.7739]
+  y_cross_9pt  cell_hit +0.0012 [-0.0034, +0.0066]
+  y_cross_9pt  row_hit  +0.0022 [-0.0028, +0.0080]

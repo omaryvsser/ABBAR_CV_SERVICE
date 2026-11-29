@@ -1,0 +1,69 @@
+37507 samples, 15 people, csv=G:\CS_G4_S1\Graduation Project\ABBAR_CV_SERVICE-main\data_training\mpii_features.csv
+
+p00: 6 sessions, lambda=0.01, gain=0.0012
+p01: 6 sessions, lambda=0.01, gain=0.0012
+p02: 6 sessions, lambda=0.01, gain=0.0014
+p03: 6 sessions, lambda=0.01, gain=0.0012
+p04: 6 sessions, lambda=0.01, gain=0.0012
+p05: 6 sessions, lambda=0.01, gain=0.0014
+p06: 6 sessions, lambda=0.01, gain=0.0014
+p07: 6 sessions, lambda=0.003, gain=0.0012
+p08: 6 sessions, lambda=0.01, gain=0.0013
+p09: 6 sessions, lambda=0.01, gain=0.0014
+p10: 6 sessions, lambda=0.01, gain=0.0012
+p11: 6 sessions, lambda=0.01, gain=0.0014
+p12: 6 sessions, lambda=0.01, gain=0.0014
+p13: 6 sessions, lambda=0.01, gain=0.0012
+p14: 6 sessions, lambda=0.01, gain=0.0014
+
+Per-person mean error (mm)
+method  scratch_auto  scratch_pdl  prior_only  prior_offset  prior_map
+person                                                                
+p00             42.3         41.7        35.5          37.4       38.8
+p01             45.4         44.7        50.7          45.5       47.9
+p02             41.9         41.9        48.0          43.9       41.5
+p03             56.5         51.9        60.1          50.1       50.9
+p04             50.5         50.6        45.5          46.3       50.4
+p05             41.5         41.5        45.1          44.7       42.8
+p06             62.9         62.6        66.6          57.4       59.6
+p07             70.2         70.2        64.2          63.9       67.2
+p08             54.9         53.5        70.0          60.9       53.2
+p09             60.0         51.8        48.2          50.8       51.1
+p10             60.3         56.5        50.1          53.0       57.1
+p11             61.6         55.7        59.2          51.8       53.5
+p12             73.7         71.3        71.4          67.0       68.2
+p13             71.7         69.2        55.2          56.4       65.4
+p14             36.3         36.3        34.9          35.3       35.1
+
+Per-person 3x3 cell hit rate
+method  scratch_auto  scratch_pdl  prior_only  prior_offset  prior_map
+person                                                                
+p00             0.52         0.52        0.53          0.51       0.52
+p01             0.49         0.50        0.37          0.44       0.45
+p02             0.52         0.52        0.42          0.46       0.50
+p03             0.40         0.42        0.34          0.42       0.42
+p04             0.41         0.41        0.41          0.40       0.39
+p05             0.51         0.51        0.43          0.43       0.47
+p06             0.40         0.40        0.34          0.39       0.40
+p07             0.32         0.32        0.29          0.30       0.31
+p08             0.39         0.40        0.26          0.34       0.39
+p09             0.36         0.39        0.38          0.37       0.39
+p10             0.35         0.34        0.37          0.36       0.34
+p11             0.34         0.37        0.32          0.36       0.36
+p12             0.28         0.29        0.29          0.28       0.30
+p13             0.28         0.28        0.31          0.31       0.28
+p14             0.58         0.58        0.53          0.53       0.57
+
+Overall (mean of person means)
+  scratch_auto  err=  55.3 mm   cell_hit=0.410
+  scratch_pdl   err=  53.3 mm   cell_hit=0.416
+  prior_only    err=  53.7 mm   cell_hit=0.372
+  prior_offset  err=  51.0 mm   cell_hit=0.393
+  prior_map     err=  52.2 mm   cell_hit=0.405
+
+Paired differences vs scratch_auto (person bootstrap 95% CI); mm: negative = better, cell hit: positive = better
+  scratch_pdl   - scratch_auto err   -2.0 mm [-3.4, -0.9] better in 11/15 | cell +0.006 [-0.000, +0.013] better in 10/15
+  prior_only    - scratch_auto err   -1.7 mm [-5.5, +2.3] better in 9/15 | cell -0.039 [-0.064, -0.014] better in 5/15
+  prior_offset  - scratch_auto err   -4.4 mm [-7.0, -1.7] better in 11/15 | cell -0.018 [-0.034, -0.003] better in 6/15
+  prior_map     - scratch_auto err   -3.1 mm [-4.7, -1.5] better in 13/15 | cell -0.005 [-0.015, +0.005] better in 5/15 <- PRIMARY
+  prior_map     - scratch_pdl  err   -1.1 mm [-2.0, -0.1] better in 12/15 | cell -0.011 [-0.018, -0.004] better in 4/15

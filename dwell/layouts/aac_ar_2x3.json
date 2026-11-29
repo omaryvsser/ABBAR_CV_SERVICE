@@ -1,0 +1,66 @@
+{
+  "name": "aac_ar_2x3",
+  "version": 1,
+  "language": "ar",
+  "rows": 2,
+  "cols": 3,
+  "rtl": true,
+  "notes": [
+    "6 categories x 6 items, 2 dwell selections per item; reading order is right-to-left, top row first.",
+    "Letters are in hijai order so a new user can find them without learning a custom layout.",
+    "28 letters + ta marbuta + hamza = 30 cells in categories 1-5; category 6 is space, speak and quick phrases.",
+    "Hamza-on-carrier forms and alef maqsura are not separate keys yet (type the base letter); handle later via prediction/normalisation.",
+    "Category 6 positions (RTL: 0=top-right ... 5=bottom-left) follow per-cell hit rates from reports/audit_scripts/mpii_undo_layout.py. Yes (0) and no (5) are in opposite corners, so mixing them up needs the largest possible error. Space, the most frequent key, is at 4 (bottom-middle, ~60%).",
+    "Actions: char = append the value; space = append a space; speak = emit the whole text; say = speak the value at once without changing the text."
+  ],
+  "categories": [
+    {"label": "ا ب ت ث ج ح", "items": [
+      {"label": "ا", "action": "char", "value": "ا"},
+      {"label": "ب", "action": "char", "value": "ب"},
+      {"label": "ت", "action": "char", "value": "ت"},
+      {"label": "ث", "action": "char", "value": "ث"},
+      {"label": "ج", "action": "char", "value": "ج"},
+      {"label": "ح", "action": "char", "value": "ح"}
+    ]},
+    {"label": "خ د ذ ر ز س", "items": [
+      {"label": "خ", "action": "char", "value": "خ"},
+      {"label": "د", "action": "char", "value": "د"},
+      {"label": "ذ", "action": "char", "value": "ذ"},
+      {"label": "ر", "action": "char", "value": "ر"},
+      {"label": "ز", "action": "char", "value": "ز"},
+      {"label": "س", "action": "char", "value": "س"}
+    ]},
+    {"label": "ش ص ض ط ظ ع", "items": [
+      {"label": "ش", "action": "char", "value": "ش"},
+      {"label": "ص", "action": "char", "value": "ص"},
+      {"label": "ض", "action": "char", "value": "ض"},
+      {"label": "ط", "action": "char", "value": "ط"},
+      {"label": "ظ", "action": "char", "value": "ظ"},
+      {"label": "ع", "action": "char", "value": "ع"}
+    ]},
+    {"label": "غ ف ق ك ل م", "items": [
+      {"label": "غ", "action": "char", "value": "غ"},
+      {"label": "ف", "action": "char", "value": "ف"},
+      {"label": "ق", "action": "char", "value": "ق"},
+      {"label": "ك", "action": "char", "value": "ك"},
+      {"label": "ل", "action": "char", "value": "ل"},
+      {"label": "م", "action": "char", "value": "م"}
+    ]},
+    {"label": "ن ه و ي ة ء", "items": [
+      {"label": "ن", "action": "char", "value": "ن"},
+      {"label": "ه", "action": "char", "value": "ه"},
+      {"label": "و", "action": "char", "value": "و"},
+      {"label": "ي", "action": "char", "value": "ي"},
+      {"label": "ة", "action": "char", "value": "ة"},
+      {"label": "ء", "action": "char", "value": "ء"}
+    ]},
+    {"label": "نعم · لا · مسافة · نطق", "items": [
+      {"label": "نعم", "action": "say", "value": "نعم"},
+      {"label": "نطق", "action": "speak", "value": ""},
+      {"label": "عندي ألم", "action": "say", "value": "عندي ألم"},
+      {"label": "ساعدني", "action": "say", "value": "ساعدني"},
+      {"label": "مسافة", "action": "space", "value": " "},
+      {"label": "لا", "action": "say", "value": "لا"}
+    ]}
+  ]
+}

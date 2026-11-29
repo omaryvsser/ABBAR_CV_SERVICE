@@ -19,6 +19,8 @@ from .eye_features import BinocularEyeFeatures
 from .gaze_baseline import GazeBaseline
 from .gaze_mapper import (
     BaseGazeMapper,
+    DEFAULT_MAPPER_TYPE,
+    FIXED_MAPPER_TYPES,
     compare_and_select_mapper,
     create_mapper,
     evaluate_mapper_predictions,
@@ -215,7 +217,7 @@ class ScreenCalibrator:
         user_id: str = "user_default",
         experiment_id: str = "exp_001",
         session_id: str = "sess_001",
-        model_type: str = "auto",
+        model_type: str = "pure_decoupled_linear",
         ridge_alpha: float = 0.01,
         normalize_features: bool = True,
         fixation_max_std: float = 0.022,
@@ -702,30 +704,35 @@ class ScreenCalibrator:
         X_train = np.array(X_rows, dtype=np.float64)
         y_train = np.array(y_rows, dtype=np.float64)
 
+        # Audit F7: the mapper family is FIXED (default pure_decoupled_linear). Selecting among
+        # ~45 candidates by LOOCV on 9 points overfits the selection itself (MPIIFaceGaze sim:
+        # auto loses 2.0 mm [0.9, 3.4] and 0.6 pp 3x3 cell hits [-0.01, 1.3] to pure_decoupled_linear).
+        # 'auto' is kept as an accepted value but no longer selects; the candidate comparison
+        # is still run and logged as a diagnostic only.
         m_type_req = self.model_type.strip().lower()
-        if m_type_req in (
-            "linear",
-            "polynomial",
-            "compact_linear",
-            "compact_polynomial",
-            "decoupled_linear",
-            "decoupled_polynomial",
-            "pure_decoupled_linear",
-        ):
-            mapper = create_mapper(
-                m_type_req, ridge_alpha=self.ridge_alpha, use_scaler=self.normalize_features
-            ).fit(X_train, y_train)
-            train_metrics = evaluate_mapper_predictions(
-                y_train, mapper.predict(X_train), self.screen_width, self.screen_height
-            )
-            comp_report = {
-                "selected_model": mapper.model_type,
-                "selected_ridge_alpha": mapper.ridge_alpha,
-                "normalization_method": mapper.normalization_method,
-                "training_metrics": train_metrics,
-            }
-        else:
-            mapper, comp_report = compare_and_select_mapper(
+        if m_type_req not in FIXED_MAPPER_TYPES:
+            if m_type_req != DEFAULT_MAPPER_TYPE:
+                logger.info(
+                    f"Mapper model_type '{self.model_type}' does not select a model any more (audit F7); "
+                    f"fitting '{DEFAULT_MAPPER_TYPE}'. The candidate comparison is logged as a diagnostic only."
+                )
+            m_type_req = DEFAULT_MAPPER_TYPE
+        mapper = create_mapper(
+            m_type_req, ridge_alpha=self.ridge_alpha, use_scaler=self.normalize_features
+        ).fit(X_train, y_train)
+        train_metrics = evaluate_mapper_predictions(
+            y_train, mapper.predict(X_train), self.screen_width, self.screen_height
+        )
+        comp_report = {
+            "selected_model": mapper.model_type,
+            "selected_ridge_alpha": mapper.ridge_alpha,
+            "normalization_method": mapper.normalization_method,
+            "selection_basis": "fixed",
+            "requested_model_type": self.model_type,
+            "training_metrics": train_metrics,
+        }
+        try:
+            _, diag = compare_and_select_mapper(
                 X_train=X_train,
                 y_train=y_train,
                 screen_width=self.screen_width,
@@ -733,7 +740,16 @@ class ScreenCalibrator:
                 ridge_alpha=self.ridge_alpha,
                 use_scaler=self.normalize_features,
             )
-            train_metrics = comp_report.get("training_metrics", {})
+            comp_report["diagnostic_model_comparison"] = {
+                "note": "diagnostic only; NOT used to choose the mapper (audit F7)",
+                "would_select": diag.get("selected_model"),
+                "would_select_ridge_alpha": diag.get("selected_ridge_alpha"),
+                "selection_basis": diag.get("selection_basis"),
+                **{k: v for k, v in diag.items() if k.endswith("_metrics") and k != "training_metrics"},
+            }
+            comp_report["candidate_benchmarks"] = diag.get("candidate_benchmarks", [])
+        except Exception as e:  # diagnostics must never break calibration
+            logger.warning(f"Diagnostic mapper comparison failed (ignored): {e}")
 
         self.trained_mapper = mapper
         self.comparison_report = comp_report

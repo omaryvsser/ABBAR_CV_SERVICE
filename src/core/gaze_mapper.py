@@ -327,6 +327,35 @@ class BaseGazeMapper(ABC):
         self.is_fitted: bool = False
         self.feature_names: List[str] = list(FEATURE_NAMES)
         self.training_sample_count: int = 0
+        # Session-level drift correction (normalized screen units, subtracted from predictions).
+        # Deliberately NOT serialized: a drift offset is only valid for the session it was measured in.
+        self.drift_offset: np.ndarray = np.zeros(2, dtype=np.float64)
+
+    def set_drift_offset(self, offset_xy: Any) -> None:
+        """Set the (dx, dy) offset subtracted from every subsequent prediction."""
+        off = np.asarray(offset_xy, dtype=np.float64).reshape(2)
+        if not np.all(np.isfinite(off)):
+            raise ValueError(f"Drift offset must be finite, got {off}")
+        self.drift_offset = off
+
+    def clear_drift_offset(self) -> None:
+        """Remove any session drift correction."""
+        self.drift_offset = np.zeros(2, dtype=np.float64)
+
+    @property
+    def has_drift_offset(self) -> bool:
+        return bool(np.any(np.abs(getattr(self, "drift_offset", np.zeros(2))) > 0.0))
+
+    def _finalize_prediction(self, raw_pred: np.ndarray, single_sample: bool, apply_drift_offset: bool) -> np.ndarray:
+        """Apply optional session drift correction, then clamp to the screen [0, 1]."""
+        if apply_drift_offset:
+            off = getattr(self, "drift_offset", None)
+            if off is not None:
+                raw_pred = raw_pred - off.reshape(1, 2)
+        clamped_pred = np.clip(raw_pred, 0.0, 1.0)
+        if single_sample:
+            return clamped_pred[0]
+        return clamped_pred
 
     @property
     @abstractmethod
@@ -421,14 +450,16 @@ class BaseGazeMapper(ABC):
         self.training_sample_count = N
         return self
 
-    def predict(self, X: Any) -> np.ndarray:
+    def predict(self, X: Any, apply_drift_offset: bool = True) -> np.ndarray:
         """
         Predict continuous normalized screen coordinates in [0.0, 1.0].
 
-        Applies the saved training scaler before mapping features.
+        Applies the saved training scaler before mapping features, then the
+        session drift offset (if any, and if apply_drift_offset is True).
 
         Args:
             X: Input feature matrix of shape (N, D) or 1D array of shape (D,).
+            apply_drift_offset: Subtract the session drift offset (default True).
 
         Returns:
             Array of shape (N, 2) or (2,) clamped to [0.0, 1.0].
@@ -439,13 +470,7 @@ class BaseGazeMapper(ABC):
         X_model, single_sample = self.normalize_features(X)
         Phi = self._transform_features(X_model)  # Shape (N, K)
         raw_pred = Phi @ self.weights             # Shape (N, 2)
-
-        # Strictly enforce screen boundary invariants [0.0, 1.0]
-        clamped_pred = np.clip(raw_pred, 0.0, 1.0)
-
-        if single_sample:
-            return clamped_pred[0]
-        return clamped_pred
+        return self._finalize_prediction(raw_pred, single_sample, apply_drift_offset)
 
     def to_dict(self) -> Dict[str, Any]:
         """Serialize model weights, scaler parameters, and hyperparameters to JSON-safe dict."""
@@ -731,7 +756,7 @@ class DecoupledBaseGazeMapper(BaseGazeMapper):
         self.training_sample_count = N
         return self
 
-    def predict(self, X: Any) -> np.ndarray:
+    def predict(self, X: Any, apply_drift_offset: bool = True) -> np.ndarray:
         if not self.is_fitted or self.weights is None:
             raise RuntimeError("Cannot predict with unfitted gaze mapper.")
 
@@ -745,10 +770,7 @@ class DecoupledBaseGazeMapper(BaseGazeMapper):
         pred_y = Phi_y @ self.weights[:K_y, 1]
 
         raw_pred = np.column_stack([pred_x, pred_y])
-        clamped_pred = np.clip(raw_pred, 0.0, 1.0)
-        if single_sample:
-            return clamped_pred[0]
-        return clamped_pred
+        return self._finalize_prediction(raw_pred, single_sample, apply_drift_offset)
 
 
 class DecoupledLinearGazeMapper(DecoupledBaseGazeMapper):
@@ -827,6 +849,19 @@ class PureDecoupledLinearGazeMapper(DecoupledBaseGazeMapper):
     def _transform_y(self, X: np.ndarray) -> np.ndarray:
         N, _ = X.shape
         return np.column_stack([np.ones(N, dtype=np.float64), X[:, 1]])
+
+
+# Audit F7: the screen mapper family is fixed; compare_and_select_mapper() is diagnostic only.
+DEFAULT_MAPPER_TYPE = "pure_decoupled_linear"
+FIXED_MAPPER_TYPES = (
+    "pure_decoupled_linear",
+    "decoupled_linear",
+    "decoupled_polynomial",
+    "linear",
+    "polynomial",
+    "compact_linear",
+    "compact_polynomial",
+)
 
 
 def create_mapper(

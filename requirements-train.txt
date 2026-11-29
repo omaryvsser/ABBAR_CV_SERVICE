@@ -1,0 +1,7 @@
+# Offline training / dataset-evaluation dependencies (not needed to run main.py).
+# Used by reports/audit_scripts/mpii_*.py, tools/extract_mpii_features.py (reading .mat)
+# and the planned tools/extract_eve_features.py (EVE labels are HDF5).
+# Install into the analysis environment:  pip install -r requirements-train.txt
+pandas>=2.0
+scipy>=1.10
+h5py>=3.8

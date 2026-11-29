@@ -572,6 +572,8 @@ def compensate_eye_features(
     enable_head_compensation: bool = True,
     yaw_factor: float = 0.0065,
     pitch_factor: float = 0.0020,
+    ref_yaw: Optional[float] = None,
+    ref_pitch: Optional[float] = None,
 ) -> Optional[BinocularEyeFeatures]:
     """
     Produce head-pose-compensated and single-eye-baseline-aligned binocular ratios.
@@ -584,6 +586,12 @@ def compensate_eye_features(
          yaw_factor * delta_yaw removes the head-motion artifact.
        - Tilting head UP (+pitch) counter-rotates eyes DOWN (+raw_y); subtracting
          pitch_factor * delta_pitch removes the vertical head-motion artifact.
+
+    ref_yaw / ref_pitch: explicit VOR reference angles (degrees). When given they
+    override baseline.neutral_yaw / neutral_pitch. The pipeline passes the reference
+    that was frozen when screen calibration started, so the features a gaze mapper is
+    trained on and the features it is later applied to use the SAME reference
+    (otherwise every degree of mismatch becomes a constant cursor shift).
     """
     if eye_features is None or not eye_features.is_valid:
         return eye_features
@@ -610,10 +618,11 @@ def compensate_eye_features(
 
     # 2. VOR head pose compensation
     if enable_head_compensation and head_pose is not None and getattr(head_pose, "is_valid", False):
-        ref_yaw = float(baseline.neutral_yaw) if (baseline is not None and getattr(baseline, "is_calibrated", False)) else 0.0
-        ref_pitch = float(baseline.neutral_pitch) if (baseline is not None and getattr(baseline, "is_calibrated", False)) else 0.0
-        yaw_diff = float(head_pose.yaw) - ref_yaw
-        pitch_diff = float(head_pose.pitch) - ref_pitch
+        base_ok = baseline is not None and getattr(baseline, "is_calibrated", False)
+        eff_ref_yaw = float(ref_yaw) if ref_yaw is not None else (float(baseline.neutral_yaw) if base_ok else 0.0)
+        eff_ref_pitch = float(ref_pitch) if ref_pitch is not None else (float(baseline.neutral_pitch) if base_ok else 0.0)
+        yaw_diff = float(head_pose.yaw) - eff_ref_yaw
+        pitch_diff = float(head_pose.pitch) - eff_ref_pitch
         h_val -= float(yaw_factor) * yaw_diff
         v_val -= float(pitch_factor) * pitch_diff
 
