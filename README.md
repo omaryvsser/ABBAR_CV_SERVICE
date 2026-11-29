@@ -3,7 +3,7 @@
 [![Python 3.11](https://img.shields.io/badge/python-3.11-blue.svg)](https://www.python.org/downloads/)
 [![MediaPipe](https://img.shields.io/badge/mediapipe-0.10.x-green.svg)](https://developers.google.com/mediapipe)
 [![OpenCV](https://img.shields.io/badge/opencv-4.11-orange.svg)](https://opencv.org/)
-[![Tests](https://img.shields.io/badge/tests-149%20passed-brightgreen.svg)]()
+[![Tests](https://img.shields.io/badge/tests-192%20passed-brightgreen.svg)]()
 
 > **AABAR (عَبْر)** is an Arabic-first Augmentative and Alternative Communication (AAC) graduation platform designed to empower individuals with Amyotrophic Lateral Sclerosis (ALS) and severe motor impairments to communicate via eye gaze.
 
@@ -87,7 +87,6 @@ To ensure sound engineering and research methodology, this project strictly sepa
                               CameraManager (Low-latency Thread)
                                 - Buffer size = 1 (Zero latency)
                                                 |
-                                                v
                           FaceLandmarkerDetector (MediaPipe Tasks API)
                             - 478 3D Normalized Facial Landmarks
                             - Monotonic timestamps for smoothing
@@ -287,7 +286,7 @@ Calibrated continuous screen coordinates `(gaze_x, gaze_y)` additionally pass th
 ### 5. VOR Compensation, Single-Eye Alignment & Relative Direction Classification
 
 `compensate_eye_features()` stabilizes raw iris ratios before Phase 2 classification and Phase 3 calibration/mapping:
-- **Corrected VOR Subtraction**: Turning the head left ($+\psi$) counter-rotates the eyes right ($+r_x$); subtracting $0.0065 \cdot \Delta\psi$ horizontally and $0.0020 \cdot \Delta\theta$ vertically removes spurious head-turn drift instead of amplifying it.
+- **Corrected VOR Subtraction**: Turning the head left ($+\psi$) counter-rotates the eyes right ($+r_x$); subtracting $0.0012 \cdot \Delta\psi$ horizontally removes spurious head-turn drift instead of amplifying it. The gain was learned on MPIIFaceGaze (15 people, audit F3; the old hand-set 0.0065 / 0.0020 made accuracy worse). Vertical (pitch) compensation is 0 because a learned pitch gain added nothing. Each profile keeps the factors it was trained with.
 - **Single-Eye Resting Offset Alignment**: If one eye blinks or is momentarily occluded, the surviving eye is shifted using calibrated resting offsets (`neutral_r_x`, `neutral_l_x`) so single-eye fallback does not inject step jumps.
 - **Hysteresis Classifier**: Relative classification applies personalized baseline zeroing and asymmetric dual-threshold hysteresis (`enter` vs. `exit`).
 
@@ -494,9 +493,13 @@ The GUI visualization window includes a high-fidelity diagnostic overlay:
 | |        o (cursor)       |                                     |       [x]           | |
 | +-------------------------+                                     +---------------------+ |
 +-----------------------------------------------------------------------------------------+
-| Controls: 's'=Calib | 't'=Validate | 'y'=Retry | 'k'=Skip | 'c'=Center | 'r'=Rec | 'q' |
+| Controls: 's'=Calib | 't'=Validate | 'o'=Drift (EXPERIMENTAL) | 'y'=Retry | 'k'=Skip | 'c'=Center | 'q' |
 +-----------------------------------------------------------------------------------------+
 ```
+
+> **Drift correction (`'o'`) — EXPERIMENTAL, not recommended yet.** In real-camera tests (2026-11-29) it made accuracy worse in 4 of 5 `o`+`t` sessions (+28 px mean error, −11 pp 3×3 cell hits; `reports/audit_scripts/session_comparison.py`). The offset at the center is measured correctly, but the remaining error is not constant across the screen, so shifting everything by the center error over-corrects the edges. Use it only for experiments. How it works: with a calibrated or loaded profile active, press `'o'` and look at the center dot for ~2 s. The constant offset between predicted and true gaze is measured (median of uncorrected predictions) and subtracted from every later prediction, including validation (`'t'`) and dwell. It is session-only (not saved in the profile) and is rejected if there are too few samples, the fixation is unstable, or the offset is so large that a full recalibration (`'s'`) is needed. The applied offset is logged in each validation's `experiment_metadata.json` as `drift_offset`.
+>
+> **VOR reference** — the head-pose compensation reference angle is frozen when screen calibration starts and stored in the profile as `calibration_metadata.vor_reference`, so training, validation and live use share the same reference. Profiles saved before this change lack the field and log a warning; recalibrate (`'s'`).
 
 1. **Simulated Screen Widget (Bottom-Left)**:
    A semi-transparent 16:9 monitor box (`170x96`) with explicit `L` / `R` orientation markers, center axes, live stabilized cursor `(gaze_x, gaze_y)`, and widget cursor pixel coordinates `c:(x, y)`.
@@ -648,6 +651,7 @@ python main.py --mock-camera --max-frames 300
 | **`t`** / **`T`** | **Screen Validation** | Starts/cancels independent validation (links to active calibration experiment) |
 | **`y`** / **`Y`** | **Retry Target** | Retries the current failed calibration or validation target |
 | **`k`** / **`K`** | **Skip Target** | Skips a failed validation target (records as `REJECTED`) and advances |
+| **`o`** / **`O`** | **Drift Fix (EXPERIMENTAL)** | 1-point center re-anchor. Not recommended yet: it made accuracy worse in 4/5 real-camera tests (see *Drift correction* above) |
 | **`p`** / **`P`** | **Save Profile** | Persists current calibration profile to `data/calibration/` |
 | **`c`** / **`C`** | **Recalibrate Baseline**| Re-zeros 1.5s resting center baseline offsets |
 | **`v`** / **`V`** | **Recalibrate Vertical**| Re-zeros only the vertical resting baseline |

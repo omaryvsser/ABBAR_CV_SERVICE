@@ -193,12 +193,19 @@ class GazeConfig(BaseModel):
         description="Apply gentle head yaw and pitch compensation to prevent false directions during minor head turns",
     )
     head_yaw_compensation_factor: float = Field(
-        default_factory=lambda: float(os.getenv("AABAR_POSE_COMPENSATION_FACTOR", "0.0065")),
-        description="Linear VOR compensation weight subtracting spurious head-yaw eye counter-rotation",
+        default_factory=lambda: float(os.getenv("AABAR_POSE_COMPENSATION_FACTOR", "0.0012")),
+        description=(
+            "Linear VOR compensation weight subtracting spurious head-yaw eye counter-rotation. "
+            "0.0012 = median gain learned on MPIIFaceGaze (15 people, audit F3; "
+            "reports/audit_scripts/mpii_vor_gain.py). Old hand-set value was 0.0065."
+        ),
     )
     head_pitch_compensation_factor: float = Field(
-        default_factory=lambda: float(os.getenv("AABAR_PITCH_COMPENSATION_FACTOR", "0.0020")),
-        description="Linear compensation weight for head pitch deviation",
+        default_factory=lambda: float(os.getenv("AABAR_PITCH_COMPENSATION_FACTOR", "0.0")),
+        description=(
+            "Linear compensation weight for head pitch deviation. 0.0: the MPIIFaceGaze gain is ~0.0003 "
+            "and adds no accuracy (audit F3). Old hand-set value was 0.0020."
+        ),
     )
     max_head_yaw_limit: float = Field(
         default_factory=lambda: float(os.getenv("AABAR_MAX_HEAD_YAW", "25.0")),
@@ -286,8 +293,13 @@ class ScreenConfig(BaseModel):
         description="Minimum valid eye feature frames required per calibration target",
     )
     model_type: str = Field(
-        default_factory=lambda: os.getenv("AABAR_MAPPER_MODEL_TYPE", "auto"),
-        description="Regression model algorithm: 'auto', 'polynomial', or 'linear'",
+        default_factory=lambda: os.getenv("AABAR_MAPPER_MODEL_TYPE", "pure_decoupled_linear"),
+        description=(
+            "Regression model: 'pure_decoupled_linear' (default), 'auto' (CV model selection over many "
+            "candidates on 9 points), or a fixed family. Audit F7 + MPIIFaceGaze simulation "
+            "(reports/audit_scripts/mpii_prior_adaptation.py): pure_decoupled_linear beats 'auto' "
+            "by 2.0 mm [0.9, 3.4] and +0.6 pp 3x3 cell hits [-0.01, 1.3] (full data, 15 people, day-held-out)."
+        ),
     )
     ridge_alpha: float = Field(
         default_factory=lambda: float(os.getenv("AABAR_MAPPER_RIDGE_ALPHA", "0.01")),

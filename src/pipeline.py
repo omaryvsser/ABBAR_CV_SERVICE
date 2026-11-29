@@ -34,6 +34,7 @@ from .core.calibration_profile import (
     ProfileManager,
 )
 from .core.data_logger import DiagnosticDataLogger
+from .core.drift_correction import DriftCorrector
 from .core.experiment_logger import ExperimentLogger
 from .core.eye_features import BinocularEyeFeatures, compensate_eye_features, extract_eye_features
 from .core.face_landmarker import FaceLandmarkerDetectionResult, FaceLandmarkerDetector
@@ -75,6 +76,11 @@ from blink import (
 )
 
 logger = logging.getLogger(__name__)
+
+# Head-pose compensation defaults before audit F3. Profiles that do not record their factors
+# were trained with these, so they are reused when such a profile is loaded.
+LEGACY_YAW_FACTOR = 0.0065
+LEGACY_PITCH_FACTOR = 0.0020
 
 
 @dataclass(frozen=True)
@@ -270,6 +276,20 @@ class CVPipeline:
         self._active_profile_file: Optional[Path] = None
         self._queue_validation_after_calibration: bool = False
         self._validation_linked_to_active_calib: bool = False
+        # VOR reference (yaw, pitch) in degrees used for head-pose compensation of the
+        # features fed to the screen mapper. Frozen when screen calibration starts and
+        # stored in the profile, so training, validation and live use share ONE reference
+        # (audit F1: train/serve skew). None = legacy behaviour (follow Phase-2 baseline).
+        self._vor_reference: Optional[Tuple[float, float]] = None
+        self._vor_reference_before_calib: Optional[Tuple[float, float]] = None
+        # Head-pose compensation settings (enabled, yaw_factor, pitch_factor) frozen together
+        # with the reference: a loaded profile keeps the settings it was trained with even if
+        # the config default changes (audit F3 changed 0.0065/0.0020 -> 0.0012/0.0).
+        # None = follow the current config.
+        self._comp_settings: Optional[Tuple[bool, float, float]] = None
+        self._comp_settings_before_calib: Optional[Tuple[bool, float, float]] = None
+        # One-point drift correction (audit F2), key 'o'.
+        self.drift_corrector = DriftCorrector()
         self.last_experiment_dir: Optional[Path] = None
         self.last_tracker_path: Optional[Path] = None
 
@@ -396,9 +416,79 @@ class CVPipeline:
             return True
         return False
 
+    @property
+    def vor_reference(self) -> Optional[Tuple[float, float]]:
+        """Frozen (yaw, pitch) VOR reference used for screen-mapper features, if any."""
+        return self._vor_reference
+
+    def _effective_vor_reference(self) -> Tuple[float, float]:
+        """The reference compensate_eye_features() would use right now."""
+        if self._vor_reference is not None:
+            return self._vor_reference
+        b = self.calibrator.baseline
+        if b is not None and getattr(b, "is_calibrated", False):
+            return float(b.neutral_yaw), float(b.neutral_pitch)
+        return 0.0, 0.0
+
+    def _config_comp_settings(self) -> Tuple[bool, float, float]:
+        g = self.config.gaze
+        return (
+            bool(g.enable_head_pose_compensation),
+            float(g.head_yaw_compensation_factor),
+            float(g.head_pitch_compensation_factor),
+        )
+
+    def _effective_comp_settings(self) -> Tuple[bool, float, float]:
+        """(enabled, yaw_factor, pitch_factor) used for screen-mapper features right now."""
+        return self._comp_settings if self._comp_settings is not None else self._config_comp_settings()
+
+    def _vor_reference_metadata(self) -> Dict[str, Any]:
+        ref = self._effective_vor_reference()
+        enabled, yaw_factor, pitch_factor = self._effective_comp_settings()
+        return {
+            "yaw": round(float(ref[0]), 4),
+            "pitch": round(float(ref[1]), 4),
+            "yaw_factor": float(yaw_factor),
+            "pitch_factor": float(pitch_factor),
+            "compensation_enabled": bool(enabled),
+        }
+
+    def start_drift_correction(self) -> bool:
+        """Start a 1-point (center) drift re-anchor for the active mapper. Returns False if not possible."""
+        if self.active_mapper is None or not self.active_mapper.is_fitted:
+            logger.warning("Cannot run drift correction: no calibrated gaze mapper. Press 's' first.")
+            return False
+        if self.screen_calibrator.is_active or self.screen_validator.is_active:
+            logger.warning("Cannot run drift correction while calibration/validation is active.")
+            return False
+        self.drift_corrector.start(time.monotonic())
+        return True
+
+    def cancel_drift_correction(self) -> None:
+        self.drift_corrector.cancel()
+
+    def clear_drift_correction(self) -> None:
+        """Remove the session drift offset from the active mapper."""
+        if self.active_mapper is not None and hasattr(self.active_mapper, "clear_drift_offset"):
+            self.active_mapper.clear_drift_offset()
+            logger.info("Drift correction cleared.")
+        if self.screen_gaze_stabilizer is not None:
+            self.screen_gaze_stabilizer.reset()
+
     def start_screen_calibration(self) -> None:
         """Initiate 9-point screen gaze calibration in a fresh experiment session."""
         logger.info("Starting 9-point screen calibration...")
+        if self.drift_corrector.is_active:
+            self.drift_corrector.cancel()
+        # Freeze the VOR reference for the whole calibration -> validation -> live lifecycle.
+        self._vor_reference_before_calib = self._vor_reference
+        self._vor_reference = self._effective_vor_reference()
+        self._comp_settings_before_calib = self._comp_settings
+        self._comp_settings = self._config_comp_settings()
+        logger.info(
+            f"Frozen VOR reference for this calibration: yaw={self._vor_reference[0]:+.2f} deg, "
+            f"pitch={self._vor_reference[1]:+.2f} deg"
+        )
         self.experiment_logger = ExperimentLogger(base_dir=Path(self.config.screen.experiments_dir))
         self.screen_calibrator.experiment_id = self.experiment_logger.experiment_id
         self._validation_linked_to_active_calib = False
@@ -411,6 +501,9 @@ class CVPipeline:
         logger.info("Cancelling 9-point screen calibration...")
         self._queue_validation_after_calibration = False
         self.screen_calibrator.cancel()
+        # The previously active mapper (if any) was trained with the previous reference.
+        self._vor_reference = self._vor_reference_before_calib
+        self._comp_settings = self._comp_settings_before_calib
 
     def queue_screen_validation(self) -> None:
         """Queue automatic transition to independent validation once calibration completes."""
@@ -475,6 +568,12 @@ class CVPipeline:
                     "calibration_metadata": self.screen_calibrator.calibration_metadata if self.screen_calibrator.is_completed else None,
                     "status": "COMPLETED" if val_summary is not None and not failed_zero_valid else "NO_VALID_TRIALS",
                     "failure_reason": self.screen_validator.failure_reason,
+                    "vor_reference": self._vor_reference_metadata(),
+                    "drift_offset": (
+                        [round(float(v), 4) for v in self.active_mapper.drift_offset]
+                        if self.active_mapper is not None and getattr(self.active_mapper, "drift_offset", None) is not None
+                        else None
+                    ),
                 },
                 export_excel=self.config.screen.export_excel,
                 generate_plots=(val_summary is not None),
@@ -538,16 +637,41 @@ class CVPipeline:
         self._active_profile_file = Path(filepath)
         if self.screen_gaze_stabilizer is not None:
             self.screen_gaze_stabilizer.reset()
-        if profile.calibration_metadata and isinstance(profile.calibration_metadata, dict):
-            n_pose = profile.calibration_metadata.get("neutral_pose")
-            if n_pose and n_pose.get("yaw") is not None and n_pose.get("pitch") is not None:
-                self.calibrator.baseline.neutral_yaw = float(n_pose["yaw"])
-                self.calibrator.baseline.neutral_pitch = float(n_pose["pitch"])
-                self.calibrator.baseline.is_calibrated = True
-                logger.info(
-                    f"Aligned baseline VOR reference from loaded profile: "
-                    f"yaw={self.calibrator.baseline.neutral_yaw:+.1f} deg, pitch={self.calibrator.baseline.neutral_pitch:+.1f} deg"
+        if self.drift_corrector.is_active:
+            self.drift_corrector.cancel()
+        meta = profile.calibration_metadata if isinstance(profile.calibration_metadata, dict) else {}
+        vor_ref = meta.get("vor_reference") if meta else None
+        if isinstance(vor_ref, dict) and vor_ref.get("yaw") is not None and vor_ref.get("pitch") is not None:
+            # Profile records the exact reference its training features were compensated with.
+            self._vor_reference = (float(vor_ref["yaw"]), float(vor_ref["pitch"]))
+            logger.info(
+                f"Using VOR reference stored in profile: yaw={self._vor_reference[0]:+.2f} deg, "
+                f"pitch={self._vor_reference[1]:+.2f} deg"
+            )
+            cfg = self._config_comp_settings()
+            # Pre-F3 profiles that stored no factor were trained with the old hand-set defaults.
+            self._comp_settings = (
+                bool(vor_ref["compensation_enabled"]) if vor_ref.get("compensation_enabled") is not None else cfg[0],
+                float(vor_ref["yaw_factor"]) if vor_ref.get("yaw_factor") is not None else LEGACY_YAW_FACTOR,
+                float(vor_ref["pitch_factor"]) if vor_ref.get("pitch_factor") is not None else LEGACY_PITCH_FACTOR,
+            )
+            if self._comp_settings != cfg:
+                logger.warning(
+                    "Profile was trained with different head-pose compensation settings "
+                    f"(enabled, yaw, pitch)={self._comp_settings} than the current config {cfg}. "
+                    "Using the profile's settings for this profile; recalibrate ('s') to use the new defaults."
                 )
+        else:
+            # Legacy profile (before the train/serve-skew fix): the reference used during its
+            # training is unknown. Keep the historical behaviour (center-target pose).
+            n_pose = meta.get("neutral_pose") if meta else None
+            if n_pose and n_pose.get("yaw") is not None and n_pose.get("pitch") is not None:
+                self._vor_reference = (float(n_pose["yaw"]), float(n_pose["pitch"]))
+            self._comp_settings = (self._config_comp_settings()[0], LEGACY_YAW_FACTOR, LEGACY_PITCH_FACTOR)
+            logger.warning(
+                "Legacy calibration profile without 'vor_reference': its VOR training reference is unknown, "
+                "so a constant cursor offset is likely. Recalibrate ('s') or use drift correction ('o')."
+            )
         logger.info(
             f"Loaded and activated profile [{profile.profile_id}] ({profile.model_type}, "
             f"convention={profile.coordinate_convention})"
@@ -663,13 +787,16 @@ class CVPipeline:
         # 6. Head Pose Compensation (corrected VOR counter-rotation) & single-eye alignment
         raw_x = eye_features.combined_horizontal_ratio
         raw_y = eye_features.combined_vertical_ratio
+        comp_enabled, comp_yaw_factor, comp_pitch_factor = self._effective_comp_settings()
         comp_eye = compensate_eye_features(
             eye_features=eye_features,
             head_pose=head_pose,
             baseline=baseline,
-            enable_head_compensation=self.config.gaze.enable_head_pose_compensation,
-            yaw_factor=self.config.gaze.head_yaw_compensation_factor,
-            pitch_factor=self.config.gaze.head_pitch_compensation_factor,
+            enable_head_compensation=comp_enabled,
+            yaw_factor=comp_yaw_factor,
+            pitch_factor=comp_pitch_factor,
+            ref_yaw=self._vor_reference[0] if self._vor_reference is not None else None,
+            ref_pitch=self._vor_reference[1] if self._vor_reference is not None else None,
         )
         comp_x = comp_eye.combined_horizontal_ratio if comp_eye is not None else raw_x
         comp_y = comp_eye.combined_vertical_ratio if comp_eye is not None else raw_y
@@ -702,16 +829,19 @@ class CVPipeline:
                 self.active_profile = self.screen_calibrator.profile
                 if self.screen_gaze_stabilizer is not None:
                     self.screen_gaze_stabilizer.reset()
-                if self.active_profile and self.active_profile.calibration_metadata:
-                    n_pose = self.active_profile.calibration_metadata.get("neutral_pose")
-                    if n_pose and n_pose.get("yaw") is not None and n_pose.get("pitch") is not None:
-                        self.calibrator.baseline.neutral_yaw = float(n_pose["yaw"])
-                        self.calibrator.baseline.neutral_pitch = float(n_pose["pitch"])
-                        self.calibrator.baseline.is_calibrated = True
-                        logger.info(
-                            f"Aligned baseline VOR reference to calibration neutral posture: "
-                            f"yaw={self.calibrator.baseline.neutral_yaw:+.1f} deg, pitch={self.calibrator.baseline.neutral_pitch:+.1f} deg"
-                        )
+                # Record the reference the training features were compensated with. It is NOT
+                # replaced by the center-target pose any more (that swap caused train/serve skew).
+                vor_meta = self._vor_reference_metadata()
+                if isinstance(self.screen_calibrator.calibration_metadata, dict):
+                    self.screen_calibrator.calibration_metadata["vor_reference"] = vor_meta
+                if self.active_profile is not None:
+                    if not isinstance(self.active_profile.calibration_metadata, dict):
+                        self.active_profile.calibration_metadata = {}
+                    self.active_profile.calibration_metadata["vor_reference"] = vor_meta
+                logger.info(
+                    f"Calibration trained with VOR reference yaw={vor_meta['yaw']:+.2f} deg, "
+                    f"pitch={vor_meta['pitch']:+.2f} deg (kept for validation and live use)."
+                )
                 if self.active_profile is not None:
                     try:
                         self._active_profile_file = self.profile_manager.save_profile(self.active_profile)
@@ -760,6 +890,15 @@ class CVPipeline:
         screen_gaze_out: Optional[ScreenGazeOutput] = None
         if self.active_mapper is not None and self.active_mapper.is_fitted:
             feat_vec = extract_gaze_features(phase3_eye, head_pose, baseline)
+            if self.drift_corrector.is_active:
+                drift_pred = None
+                if feat_vec is not None and tracking_state == TrackingState.TRACKING:
+                    drift_pred = self.active_mapper.predict(feat_vec, apply_drift_offset=False)
+                new_offset = self.drift_corrector.update(drift_pred, time.monotonic())
+                if new_offset is not None:
+                    self.active_mapper.set_drift_offset(new_offset)
+                    if self.screen_gaze_stabilizer is not None:
+                        self.screen_gaze_stabilizer.reset()
             if feat_vec is not None and tracking_state in (TrackingState.TRACKING, TrackingState.LOW_CONFIDENCE):
                 pred_coords = self.active_mapper.predict(feat_vec)
                 gx = float(pred_coords[0])
@@ -958,6 +1097,7 @@ class CVPipeline:
                 dwell_snapshot=dwell_snapshot,
                 dwell_engine=self.dwell_engine,
                 blink_snapshot=blink_snapshot,
+                drift_corrector=self.drift_corrector,
             )
 
         return PipelineOutput(

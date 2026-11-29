@@ -160,6 +160,19 @@ class TargetManager:
         self._targets.clear()
         self._order.clear()
 
+    def replace_targets(self, targets: List[DwellTarget]) -> None:
+        """Atomically swap the whole target set (e.g. when a hierarchical menu changes level)."""
+        new: Dict[str, DwellTarget] = {}
+        order: List[str] = []
+        for t in targets:
+            if not isinstance(t, DwellTarget):
+                raise TypeError(f"Expected DwellTarget instance, got {type(t)}")
+            if t.target_id in new:
+                raise ValueError(f"Duplicate target_id '{t.target_id}' in replacement set")
+            new[t.target_id] = t
+            order.append(t.target_id)
+        self._targets, self._order = new, order
+
     def all_targets(self) -> List[DwellTarget]:
         """Return all registered targets in definition order."""
         return [self._targets[tid] for tid in self._order if tid in self._targets]
@@ -216,6 +229,57 @@ class TargetManager:
             candidates.sort(key=lambda t: (-t.priority, t.area, t.target_id))
 
         return candidates[0]
+
+    @staticmethod
+    def grid_targets(
+        rows: int,
+        cols: int,
+        labels: List[str],
+        region: Tuple[float, float, float, float] = (0.0, 0.0, 1.0, 1.0),
+        gap: float = 0.02,
+        rtl: bool = False,
+        id_prefix: str = "cell",
+        data: Optional[List[Dict[str, Any]]] = None,
+    ) -> List[DwellTarget]:
+        """
+        Equal-size grid of targets filling `region` = (x, y, width, height), normalized.
+
+        Item k (reading order) goes to row k // cols. With rtl=True the first item of every
+        row is at the RIGHT edge (Arabic reading order); otherwise at the left.
+        Target ids are f"{id_prefix}_{k}"; `data[k]` (if given) is merged into target.data
+        together with {"index": k, "row": r, "col": c} (col counted from the screen left).
+        """
+        if rows < 1 or cols < 1:
+            raise ValueError(f"rows and cols must be >= 1, got {rows}x{cols}")
+        n = rows * cols
+        if len(labels) != n:
+            raise ValueError(f"Expected {n} labels for a {rows}x{cols} grid, got {len(labels)}")
+        if data is not None and len(data) != n:
+            raise ValueError(f"Expected {n} data dicts, got {len(data)}")
+        rx, ry, rw, rh = (float(v) for v in region)
+        if rw <= 0 or rh <= 0:
+            raise ValueError(f"region width/height must be > 0, got {region}")
+        w = (rw - (cols - 1) * gap) / cols
+        h = (rh - (rows - 1) * gap) / rows
+        if w <= 0 or h <= 0:
+            raise ValueError(f"gap {gap} too large for a {rows}x{cols} grid in region {region}")
+        out: List[DwellTarget] = []
+        for k in range(n):
+            r, c_read = divmod(k, cols)
+            c = (cols - 1 - c_read) if rtl else c_read
+            d = {"index": k, "row": r, "col": c}
+            if data is not None:
+                d.update(data[k])
+            out.append(DwellTarget(
+                target_id=f"{id_prefix}_{k}",
+                label=labels[k],
+                x=rx + c * (w + gap),
+                y=ry + r * (h + gap),
+                width=w,
+                height=h,
+                data=d,
+            ))
+        return out
 
     @classmethod
     def create_sample_grid(

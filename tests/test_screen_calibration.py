@@ -172,3 +172,43 @@ def test_calibrator_cancellation():
     calibrator.cancel()
     assert not calibrator.is_active
     assert calibrator.state == CalibrationState.CANCELLED
+
+
+def _run_full_calibration(calibrator):
+    calibrator.start()
+    fitted = None
+    for _ in range(9):
+        time.sleep(0.06)
+        t = calibrator.current_target
+        lm = create_synthetic_landmarks(center_offset_x=(t.x - 0.5) * 0.06, center_offset_y=(t.y - 0.5) * 0.06)
+        feats = extract_eye_features(lm)
+        for _ in range(calibrator.min_samples_per_target + 2):
+            time.sleep(0.02)
+            res = calibrator.update(feats)
+            if res is not None:
+                fitted = res
+    return fitted
+
+
+@pytest.mark.parametrize("requested", ["auto", "pure_decoupled_linear"])
+def test_mapper_family_is_fixed_and_comparison_is_diagnostic_only(requested):
+    """Audit F7: 'auto' no longer selects; pure_decoupled_linear is fitted and the
+    candidate comparison is kept only as a logged diagnostic."""
+    calibrator = ScreenCalibrator(settling_duration=0.05, collection_duration=0.10,
+                                  min_samples_per_target=5, model_type=requested)
+    fitted = _run_full_calibration(calibrator)
+    assert fitted is not None and fitted.model_type == "pure_decoupled_linear"
+    rep = calibrator.comparison_report
+    assert rep["selected_model"] == "pure_decoupled_linear"
+    assert rep["selection_basis"] == "fixed"
+    assert "would_select" in rep["diagnostic_model_comparison"]
+    summary = calibrator.profile.calibration_metadata["model_selection_summary"]
+    assert "candidate_benchmarks" not in summary
+    assert summary["diagnostic_model_comparison"]["note"].startswith("diagnostic only")
+
+
+def test_explicit_fixed_family_is_respected():
+    calibrator = ScreenCalibrator(settling_duration=0.05, collection_duration=0.10,
+                                  min_samples_per_target=5, model_type="decoupled_linear")
+    fitted = _run_full_calibration(calibrator)
+    assert fitted is not None and fitted.model_type == "decoupled_linear"

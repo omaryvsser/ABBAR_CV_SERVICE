@@ -84,6 +84,7 @@ class CVVisualizer:
         dwell_snapshot: Optional[Any] = None,
         dwell_engine: Optional[Any] = None,
         blink_snapshot: Optional[Any] = None,
+        drift_corrector: Optional[Any] = None,
     ) -> np.ndarray:
         """
         Draw tracking elements, overlays, gaze badge, radar, and performance HUD.
@@ -155,9 +156,26 @@ class CVVisualizer:
         # 6b. Phase 3: 9-Point Screen Calibration / Validation Target Overlay
         is_calib_active = bool(screen_calibrator is not None and screen_calibrator.is_active)
         is_val_active = bool(screen_validator is not None and screen_validator.is_active)
-        is_screen_task_active = is_calib_active or is_val_active
+        is_drift_active = bool(drift_corrector is not None and getattr(drift_corrector, "is_active", False))
+        is_screen_task_active = is_calib_active or is_val_active or is_drift_active
 
-        if is_calib_active:
+        if is_drift_active:
+            self._draw_screen_target_overlay(
+                canvas,
+                target=drift_corrector.current_target,
+                phase=drift_corrector.target_phase.value,
+                progress=drift_corrector.progress,
+                w=w,
+                h=h,
+                mirrored=mirrored,
+                is_validation=False,
+                target_index=1,
+                target_total=1,
+                feedback_text=getattr(drift_corrector, "fixation_feedback", ""),
+                fixation_status=getattr(drift_corrector, "fixation_status", ""),
+                title_prefix="DRIFT CHECK",
+            )
+        elif is_calib_active:
             c_idx = getattr(screen_calibrator, "current_target_index", 0) + 1
             c_tot = max(1, len(getattr(screen_calibrator, "targets", [])))
             self._draw_screen_target_overlay(
@@ -668,7 +686,7 @@ class CVVisualizer:
             cv2.putText(img, "SCREEN GAZE: [UNCALIBRATED] (Press 's' for 9-Point Calibration + Validation)", (20, 108), font, 0.46, (140, 180, 220), 1, cv2.LINE_AA)
 
         # Bottom controls footer
-        footer_text = "Controls: [ 's'=Calib+Val | 't'=Validate | 'y'=Retry | 'k'=Skip | 'c'=Re-center | 'p'=Save | 'q'=Exit ]"
+        footer_text = "Controls: [ 's'=Calib+Val | 't'=Validate | 'y'=Retry | 'k'=Skip | 'o'=Drift fix (EXPERIMENTAL) | 'c'=Re-center | 'p'=Save | 'q'=Exit ]"
         cv2.putText(img, footer_text, (20, h - 14), font, 0.39, (150, 150, 150), 1, cv2.LINE_AA)
 
     def _draw_screen_target_overlay(
@@ -687,6 +705,7 @@ class CVVisualizer:
         target_total: int = 9,
         feedback_text: str = "",
         fixation_status: str = "",
+        title_prefix: Optional[str] = None,
     ) -> None:
         """
         Render prominent on-screen bullseye, predicted gaze marker, error vector,
@@ -767,7 +786,8 @@ class CVVisualizer:
             cv2.putText(img, f"Err: {dist_px}px ({dist_norm:.3f})", (mx + 8, my - 6), font, 0.40, (0, 255, 255), 1, cv2.LINE_AA)
 
         # Target progress & phase banner with HUD-safe smart placement above/below target
-        title_prefix = "VALIDATION" if is_validation else "CALIBRATION"
+        if title_prefix is None:
+            title_prefix = "VALIDATION" if is_validation else "CALIBRATION"
         label = f"{title_prefix} Target {target_index}/{target_total}: {target.name.upper()} [{phase}]"
         label_x = int(np.clip(tx - 135, 16, max(16, w - 340)))
         prefer_below = (ty - radius_pulse - 26) < top

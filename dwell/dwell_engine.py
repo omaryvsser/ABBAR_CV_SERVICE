@@ -117,6 +117,38 @@ class DwellEngine:
         self._is_fixating = True
         self.filter.reset()
 
+    def replace_targets(self, targets: List[DwellTarget], lock_target_under_gaze: bool = True) -> None:
+        """
+        Swap the selectable targets (e.g. a hierarchical AAC menu changing level).
+
+        Any dwell in progress is dropped, and a pending SELECTED/COOLDOWN finishes into IDLE
+        under the new set. The gaze filter keeps its state, because the gaze itself is continuous.
+
+        lock_target_under_gaze: the new target under the last gaze point cannot be selected
+        until the gaze leaves it. This is the same rule as allow_repeat_without_leaving=False,
+        and it stops one long fixation from choosing a category AND the item that takes its
+        place in the same cell.
+        """
+        self.target_manager.replace_targets(targets)
+        self.current_target = None
+        self.accumulated_dwell_ms = 0.0
+        self.dwell_start_time = None
+        self.last_inside_target_time = None
+        self._pending_switch_target = None
+        self._pending_switch_start_time = None
+        if self.state in (DwellState.DWELLING, DwellState.LOST_TRACKING):
+            self.state = DwellState.IDLE
+
+        self.selected_target_id = None
+        self.has_left_after_selection = True
+        if lock_target_under_gaze and self.last_gaze_point is not None:
+            under = self.target_manager.find_target_at(
+                self.last_gaze_point[0], self.last_gaze_point[1], policy=self.config.target_selection_policy
+            )
+            if under is not None:
+                self.selected_target_id = under.target_id
+                self.has_left_after_selection = False
+
     def update(
         self,
         gaze_x: Optional[float],
