@@ -93,8 +93,12 @@ The user writes in Egyptian Arabic; reply in Egyptian Arabic. Code, docs and rep
 - `G:\CS_G4_S1\Graduation Project\GazeCapture-master` contains only the GazeCapture code + pretrained iTracker (Caffe + `pytorch/checkpoint.pth.tar`), with NO data. The dataset (~136 GB, phones/tablets) needs registration at gazecapture.csail.mit.edu and is less relevant than MPIIFaceGaze. A possible later use is iTracker as a baseline for comparison (needs PyTorch).
 
 ## Open items from the audit (not done)
-F4 (signal floor, camera resolution), F6 (evaluation protocol: ≥3 repeats/target, CIs, multiple participants), E2 (README says Python 3.11 but the env is 3.14; `numpy<2` pin), E3 (`data/` not gitignored).
+F4 (signal floor, camera resolution), F6 (evaluation protocol: ≥3 repeats/target, CIs, multiple participants), E2 (README says Python 3.11 but the env is 3.14; `numpy<2` pin). (E3 done: data/ personal folders are gitignored.)
 
 ## Conventions
-- No git repo in this folder. Keep the user's data under `data/` untouched.
+- Git: linked to `omaryvsser/ABBAR_CV_SERVICE` (remote `origin`). Work happens on the branch `audit-and-mpii-training`; never commit or push to `main`, and the user opens PRs themselves.
+- `data_training/`, `data/calibration/`, `data/experiments/`, `*.pth`, `*.onnx`, `.venv/` and `.env` are gitignored. This covers the MPIIFaceGaze license and personal gaze data.
+  - On this branch, the 527 previously tracked calibration/experiment files were removed with `git rm --cached`. They are still in the public history on `main`, and only the repo owner can rewrite that.
+  - `models/face_landmarker.task` stays tracked.
+- Keep the user's data under `data/` untouched.
 - Don't change accuracy-related defaults without measuring them with `offset_analysis.py` or the MPII simulation.
