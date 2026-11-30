@@ -900,9 +900,19 @@ class CVPipeline:
                     if self.screen_gaze_stabilizer is not None:
                         self.screen_gaze_stabilizer.reset()
             if feat_vec is not None and tracking_state in (TrackingState.TRACKING, TrackingState.LOW_CONFIDENCE):
-                pred_coords = self.active_mapper.predict(feat_vec)
+                if hasattr(self.active_mapper, "predict_both"):
+                    pred_coords, raw_pred = self.active_mapper.predict_both(feat_vec)
+                    raw_gx, raw_gy = float(raw_pred[0]), float(raw_pred[1])
+                elif hasattr(self.active_mapper, "predict_raw"):
+                    raw_pred = self.active_mapper.predict_raw(feat_vec)
+                    pred_coords = self.active_mapper.predict(feat_vec)
+                    raw_gx, raw_gy = float(raw_pred[0]), float(raw_pred[1])
+                else:
+                    pred_coords = self.active_mapper.predict(feat_vec)
+                    raw_gx, raw_gy = float(pred_coords[0]), float(pred_coords[1])
                 gx = float(pred_coords[0])
                 gy = float(pred_coords[1])
+                is_clipped = bool(abs(raw_gx - gx) > 1e-5 or abs(raw_gy - gy) > 1e-5)
                 if self.screen_gaze_stabilizer is not None:
                     sx, sy = self.screen_gaze_stabilizer.update(
                         gx,
@@ -924,6 +934,9 @@ class CVPipeline:
                     is_calibrated=True,
                     tracking_quality=t_quality,
                     confidence=eye_features.confidence,
+                    raw_gaze_x=raw_gx,
+                    raw_gaze_y=raw_gy,
+                    is_clipped=is_clipped,
                 )
             else:
                 if self.screen_gaze_stabilizer is not None:

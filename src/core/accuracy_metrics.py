@@ -229,6 +229,12 @@ def normalize_trial_record(
             "trial_duration_sec": getattr(raw_trial, "trial_duration_sec", 0.0),
             "trial_status": getattr(raw_trial, "trial_status", "VALID"),
             "rejection_reason": getattr(raw_trial, "rejection_reason", ""),
+            "raw_predicted_x": getattr(raw_trial, "raw_predicted_x", None),
+            "raw_predicted_y": getattr(raw_trial, "raw_predicted_y", None),
+            "raw_pixel_error_x": getattr(raw_trial, "raw_pixel_error_x", None),
+            "raw_pixel_error_y": getattr(raw_trial, "raw_pixel_error_y", None),
+            "raw_euclidean_error_pixels": getattr(raw_trial, "raw_euclidean_error_pixels", None),
+            "is_clipped": getattr(raw_trial, "is_clipped", None),
         }
     else:
         r = dict(raw_trial)
@@ -244,6 +250,12 @@ def normalize_trial_record(
             "actual_y": _to_float_or_none(r.get("actual_y", r.get("target_y"))),
             "predicted_x": _to_float_or_none(r.get("predicted_x")),
             "predicted_y": _to_float_or_none(r.get("predicted_y")),
+            "raw_predicted_x": _to_float_or_none(r.get("raw_predicted_x")),
+            "raw_predicted_y": _to_float_or_none(r.get("raw_predicted_y")),
+            "raw_pixel_error_x": _to_float_or_none(r.get("raw_pixel_error_x")),
+            "raw_pixel_error_y": _to_float_or_none(r.get("raw_pixel_error_y")),
+            "raw_euclidean_error_pixels": _to_float_or_none(r.get("raw_euclidean_error_pixels")),
+            "is_clipped": _to_bool_or_none(r.get("is_clipped")),
             "error_x": _to_float_or_none(r.get("error_x")),
             "error_y": _to_float_or_none(r.get("error_y")),
             "pixel_error_x": _to_float_or_none(r.get("pixel_error_x")),
@@ -304,6 +316,23 @@ def normalize_trial_record(
             d["target_hit"] = hit
             if not d["target_boundary"]:
                 d["target_boundary"] = spec
+
+        # Derive raw unclipped prediction error fields if raw predictions exist
+        r_px = d.get("raw_predicted_x")
+        r_py = d.get("raw_predicted_y")
+        if r_px is not None and r_py is not None:
+            if d.get("raw_error_x") is None:
+                d["raw_error_x"] = r_px - ax
+            if d.get("raw_error_y") is None:
+                d["raw_error_y"] = r_py - ay
+            if d.get("raw_pixel_error_x") is None:
+                d["raw_pixel_error_x"] = d["raw_error_x"] * float(sw)
+            if d.get("raw_pixel_error_y") is None:
+                d["raw_pixel_error_y"] = d["raw_error_y"] * float(sh)
+            if d.get("raw_euclidean_error_pixels") is None:
+                d["raw_euclidean_error_pixels"] = math.hypot(d["raw_pixel_error_x"], d["raw_pixel_error_y"])
+            if d.get("is_clipped") is None:
+                d["is_clipped"] = bool(abs(r_px - px) > 1e-5 or abs(r_py - py) > 1e-5)
     else:
         if not is_valid_status:
             d["target_hit"] = None
@@ -472,6 +501,56 @@ def compute_validation_metrics_from_trials(
     median_e_px = float(np.median(e_px))
     max_e_px = float(np.max(e_px))
     p90_px = float(np.percentile(e_px, 90)) if n_valid >= 5 else None
+
+    # Raw unclipped prediction error metrics
+    raw_e_px = np.array([
+        float(r["raw_euclidean_error_pixels"]) if r.get("raw_euclidean_error_pixels") is not None
+        else float(r["euclidean_error_pixels"])
+        for r in valid_records
+    ], dtype=np.float64)
+
+    raw_err_x = np.array([
+        float(r["raw_error_x"]) if r.get("raw_error_x") is not None
+        else float(r["error_x"])
+        for r in valid_records
+    ], dtype=np.float64)
+
+    raw_err_y = np.array([
+        float(r["raw_error_y"]) if r.get("raw_error_y") is not None
+        else float(r["error_y"])
+        for r in valid_records
+    ], dtype=np.float64)
+
+    raw_mean_e_px = float(np.mean(raw_e_px))
+    raw_median_e_px = float(np.median(raw_e_px))
+    raw_max_e_px = float(np.max(raw_e_px))
+    raw_mae_x_px = float(np.mean(np.abs(raw_err_x))) * float(screen_width)
+    raw_mae_y_px = float(np.mean(np.abs(raw_err_y))) * float(screen_height)
+    raw_rmse_x_px = float(np.sqrt(np.mean(raw_err_x ** 2))) * float(screen_width)
+    raw_rmse_y_px = float(np.sqrt(np.mean(raw_err_y ** 2))) * float(screen_height)
+    raw_signed_bias_x_px = float(np.mean(raw_err_x)) * float(screen_width)
+    raw_signed_bias_y_px = float(np.mean(raw_err_y)) * float(screen_height)
+
+    raw_overshoots = [
+        r for r in valid_records
+        if (
+            (r.get("raw_predicted_x") is not None and (r["raw_predicted_x"] < 0.0 or r["raw_predicted_x"] > 1.0))
+            or (r.get("raw_predicted_y") is not None and (r["raw_predicted_y"] < 0.0 or r["raw_predicted_y"] > 1.0))
+            or (r.get("is_clipped") is True)
+        )
+    ]
+    raw_overshoot_count = len(raw_overshoots)
+    raw_overshoot_pct = float(raw_overshoot_count / n_valid * 100.0) if n_valid > 0 else 0.0
+
+    overshoot_dists = []
+    for r in valid_records:
+        rx = r.get("raw_predicted_x")
+        ry = r.get("raw_predicted_y")
+        if rx is not None and ry is not None:
+            dx = max(0.0, max(-rx, rx - 1.0)) * float(screen_width)
+            dy = max(0.0, max(-ry, ry - 1.0)) * float(screen_height)
+            overshoot_dists.append(math.hypot(dx, dy))
+    max_raw_overshoot_px = float(max(overshoot_dists)) if overshoot_dists else 0.0
 
     within_2 = int(np.sum(e_px <= thresh_2_px + 1e-9))
     within_5 = int(np.sum(e_px <= thresh_5_px + 1e-9))
@@ -649,6 +728,18 @@ def compute_validation_metrics_from_trials(
         "mean_error_pct_diagonal": (mean_e_px / diag_px) * 100.0 if diag_px > 0 else 0.0,
         "median_error_pct_diagonal": (median_e_px / diag_px) * 100.0 if diag_px > 0 else 0.0,
         "max_error_pct_diagonal": (max_e_px / diag_px) * 100.0 if diag_px > 0 else 0.0,
+        "raw_mean_error_pixels": raw_mean_e_px,
+        "raw_median_error_pixels": raw_median_e_px,
+        "raw_max_error_pixels": raw_max_e_px,
+        "raw_mae_x_px": raw_mae_x_px,
+        "raw_mae_y_px": raw_mae_y_px,
+        "raw_rmse_x_px": raw_rmse_x_px,
+        "raw_rmse_y_px": raw_rmse_y_px,
+        "raw_signed_bias_x_px": raw_signed_bias_x_px,
+        "raw_signed_bias_y_px": raw_signed_bias_y_px,
+        "raw_overshoot_count": raw_overshoot_count,
+        "raw_overshoot_pct": raw_overshoot_pct,
+        "max_raw_overshoot_px": max_raw_overshoot_px,
         "target_accuracies": target_accs,
         "direction_accuracies": direction_accs,
         "region_accuracies": region_accs,

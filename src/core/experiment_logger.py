@@ -796,7 +796,7 @@ class ExperimentLogger:
             "rejection_reason",
         ]
         with open(filepath, "w", newline="", encoding="utf-8") as f:
-            writer = csv.DictWriter(f, fieldnames=headers)
+            writer = csv.DictWriter(f, fieldnames=headers, extrasaction="ignore")
             writer.writeheader()
             for s in samples:
                 writer.writerow(s.to_csv_dict())
@@ -899,7 +899,7 @@ class ExperimentLogger:
             "evaluation_timestamp",
         ]
         with open(filepath, "w", newline="", encoding="utf-8") as f:
-            writer = csv.DictWriter(f, fieldnames=headers)
+            writer = csv.DictWriter(f, fieldnames=headers, extrasaction="ignore")
             writer.writeheader()
             writer.writerow(summary.to_csv_dict())
         return filepath

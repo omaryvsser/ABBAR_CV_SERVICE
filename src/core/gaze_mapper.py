@@ -378,8 +378,10 @@ class BaseGazeMapper(ABC):
         if self.use_scaler and self.scaler is not None:
             if not self.scaler.is_fitted:
                 raise RuntimeError("Gaze mapper's StandardScaler is not fitted yet.")
-            X_norm = self.scaler.transform(X)
-            is_1d = (np.asarray(X, dtype=object).ndim == 1)
+            X_arr, is_1d = _sanitize_feature_array(X)
+            if self.scaler.mean_ is not None and len(self.scaler.mean_) == 2 and X_arr.shape[1] > 2:
+                X_arr = X_arr[:, :2]
+            X_norm = self.scaler.transform(X_arr)
             if is_1d:
                 X_norm = X_norm.reshape(1, -1)
             return X_norm, is_1d
@@ -450,9 +452,37 @@ class BaseGazeMapper(ABC):
         self.training_sample_count = N
         return self
 
+    def predict_raw(self, X: Any, apply_drift_offset: bool = True) -> np.ndarray:
+        """
+        Predict continuous unclipped normalized screen coordinates.
+
+        Unlike predict(), this does NOT clamp coordinates to [0.0, 1.0],
+        allowing evaluation of model overshoot, extrapolation errors, and raw bias.
+
+        Args:
+            X: Input feature matrix of shape (N, D) or 1D array of shape (D,).
+            apply_drift_offset: Subtract the session drift offset (default True).
+
+        Returns:
+            Array of shape (N, 2) or (2,) unclipped.
+        """
+        if not self.is_fitted or self.weights is None:
+            raise RuntimeError("Cannot predict with unfitted gaze mapper.")
+
+        X_model, single_sample = self.normalize_features(X)
+        Phi = self._transform_features(X_model)  # Shape (N, K)
+        raw_pred = Phi @ self.weights             # Shape (N, 2)
+        if apply_drift_offset:
+            off = getattr(self, "drift_offset", None)
+            if off is not None:
+                raw_pred = raw_pred - off.reshape(1, 2)
+        if single_sample:
+            return raw_pred[0]
+        return raw_pred
+
     def predict(self, X: Any, apply_drift_offset: bool = True) -> np.ndarray:
         """
-        Predict continuous normalized screen coordinates in [0.0, 1.0].
+        Predict continuous normalized screen coordinates clamped to [0.0, 1.0].
 
         Applies the saved training scaler before mapping features, then the
         session drift offset (if any, and if apply_drift_offset is True).
@@ -464,13 +494,19 @@ class BaseGazeMapper(ABC):
         Returns:
             Array of shape (N, 2) or (2,) clamped to [0.0, 1.0].
         """
-        if not self.is_fitted or self.weights is None:
-            raise RuntimeError("Cannot predict with unfitted gaze mapper.")
+        raw_pred = self.predict_raw(X, apply_drift_offset=apply_drift_offset)
+        return np.clip(raw_pred, 0.0, 1.0)
 
-        X_model, single_sample = self.normalize_features(X)
-        Phi = self._transform_features(X_model)  # Shape (N, K)
-        raw_pred = Phi @ self.weights             # Shape (N, 2)
-        return self._finalize_prediction(raw_pred, single_sample, apply_drift_offset)
+    def predict_both(self, X: Any, apply_drift_offset: bool = True) -> Tuple[np.ndarray, np.ndarray]:
+        """
+        Predict both clamped and raw unclipped normalized screen coordinates.
+
+        Returns:
+            Tuple of (clamped_pred, raw_unclipped_pred).
+        """
+        raw_pred = self.predict_raw(X, apply_drift_offset=apply_drift_offset)
+        clamped_pred = np.clip(raw_pred, 0.0, 1.0)
+        return clamped_pred, raw_pred
 
     def to_dict(self) -> Dict[str, Any]:
         """Serialize model weights, scaler parameters, and hyperparameters to JSON-safe dict."""
@@ -756,7 +792,10 @@ class DecoupledBaseGazeMapper(BaseGazeMapper):
         self.training_sample_count = N
         return self
 
-    def predict(self, X: Any, apply_drift_offset: bool = True) -> np.ndarray:
+    def predict_raw(self, X: Any, apply_drift_offset: bool = True) -> np.ndarray:
+        """
+        Predict continuous unclipped normalized screen coordinates for decoupled mapper.
+        """
         if not self.is_fitted or self.weights is None:
             raise RuntimeError("Cannot predict with unfitted gaze mapper.")
 
@@ -770,7 +809,17 @@ class DecoupledBaseGazeMapper(BaseGazeMapper):
         pred_y = Phi_y @ self.weights[:K_y, 1]
 
         raw_pred = np.column_stack([pred_x, pred_y])
-        return self._finalize_prediction(raw_pred, single_sample, apply_drift_offset)
+        if apply_drift_offset:
+            off = getattr(self, "drift_offset", None)
+            if off is not None:
+                raw_pred = raw_pred - off.reshape(1, 2)
+        if single_sample:
+            return raw_pred[0]
+        return raw_pred
+
+    def predict(self, X: Any, apply_drift_offset: bool = True) -> np.ndarray:
+        raw_pred = self.predict_raw(X, apply_drift_offset=apply_drift_offset)
+        return np.clip(raw_pred, 0.0, 1.0)
 
 
 class DecoupledLinearGazeMapper(DecoupledBaseGazeMapper):
@@ -834,21 +883,125 @@ class PureDecoupledLinearGazeMapper(DecoupledBaseGazeMapper):
     gaze predictions. Upstream physiological VOR compensation in Step 6
     is fully preserved.
 
-    X basis: [1, raw_x]
-    Y basis: [1, raw_y]
+    X model: X = a_x * raw_x + b_x
+    Y model: Y = a_y * raw_y + b_y
+
+    Parameter count: 4 (2 weights for X, 2 weights for Y).
     """
 
     @property
     def model_type(self) -> str:
         return "pure_decoupled_linear"
 
+    @property
+    def parameter_count(self) -> int:
+        return 4
+
     def _transform_x(self, X: np.ndarray) -> np.ndarray:
-        N, _ = X.shape
+        N, D = X.shape
+        if D < 1:
+            raise ValueError(f"Feature array must have at least 1 feature (raw_x), got shape {X.shape}")
         return np.column_stack([np.ones(N, dtype=np.float64), X[:, 0]])
 
     def _transform_y(self, X: np.ndarray) -> np.ndarray:
-        N, _ = X.shape
+        N, D = X.shape
+        if D < 2:
+            raise ValueError(f"Feature array must have at least 2 features ([raw_x, raw_y]), got shape {X.shape}")
         return np.column_stack([np.ones(N, dtype=np.float64), X[:, 1]])
+
+    @property
+    def coefficients_x(self) -> Tuple[float, float]:
+        """
+        Return the effective unscaled affine parameters (a_x, b_x) for horizontal mapping:
+        pred_x_raw = a_x * raw_x + b_x
+        """
+        if not self.is_fitted or self.weights is None:
+            raise RuntimeError("Model is not fitted yet.")
+        w0_x = float(self.weights[0, 0])
+        w1_x = float(self.weights[1, 0])
+        if self.use_scaler and self.scaler is not None and self.scaler.is_fitted:
+            mean_x = float(self.scaler.mean_[0])
+            scale_x = float(self.scaler.scale_[0])
+            a_x = w1_x / scale_x
+            b_x = w0_x - a_x * mean_x
+        else:
+            a_x = w1_x
+            b_x = w0_x
+        return float(a_x), float(b_x)
+
+    @property
+    def coefficients_y(self) -> Tuple[float, float]:
+        """
+        Return the effective unscaled affine parameters (a_y, b_y) for vertical mapping:
+        pred_y_raw = a_y * raw_y + b_y
+        """
+        if not self.is_fitted or self.weights is None:
+            raise RuntimeError("Model is not fitted yet.")
+        w0_y = float(self.weights[0, 1])
+        w1_y = float(self.weights[1, 1])
+        if self.use_scaler and self.scaler is not None and self.scaler.is_fitted:
+            mean_y = float(self.scaler.mean_[1])
+            scale_y = float(self.scaler.scale_[1])
+            a_y = w1_y / scale_y
+            b_y = w0_y - a_y * mean_y
+        else:
+            a_y = w1_y
+            b_y = w0_y
+        return float(a_y), float(b_y)
+
+    @property
+    def a_x(self) -> float:
+        return self.coefficients_x[0]
+
+    @property
+    def b_x(self) -> float:
+        return self.coefficients_x[1]
+
+    @property
+    def a_y(self) -> float:
+        return self.coefficients_y[0]
+
+    @property
+    def b_y(self) -> float:
+        return self.coefficients_y[1]
+
+    def predict_formula(self, raw_x: float, raw_y: float) -> Tuple[float, float]:
+        """
+        Calculate raw continuous predictions directly using explicit affine equations:
+        X = a_x * raw_x + b_x
+        Y = a_y * raw_y + b_y
+        """
+        ax, bx = self.coefficients_x
+        ay, by = self.coefficients_y
+        off = getattr(self, "drift_offset", np.zeros(2))
+        pred_x = ax * float(raw_x) + bx - float(off[0])
+        pred_y = ay * float(raw_y) + by - float(off[1])
+        return pred_x, pred_y
+
+    def inspect_parameters(self) -> Dict[str, Any]:
+        """Return human-readable inspectable model parameters and formulas."""
+        if not self.is_fitted:
+            return {"is_fitted": False, "model_type": self.model_type}
+        ax, bx = self.coefficients_x
+        ay, by = self.coefficients_y
+        off = getattr(self, "drift_offset", np.zeros(2))
+        return {
+            "model_type": self.model_type,
+            "is_fitted": self.is_fitted,
+            "parameter_count": 4,
+            "training_sample_count": self.training_sample_count,
+            "ridge_alpha": self.ridge_alpha,
+            "use_scaler": self.use_scaler,
+            "normalization_method": self.normalization_method,
+            "formula_x": f"X = {ax:+.4f} * raw_x + ({bx:+.4f})",
+            "formula_y": f"Y = {ay:+.4f} * raw_y + ({by:+.4f})",
+            "a_x": round(ax, 6),
+            "b_x": round(bx, 6),
+            "a_y": round(ay, 6),
+            "b_y": round(by, 6),
+            "drift_offset": [round(float(off[0]), 6), round(float(off[1]), 6)],
+            "weights": self.weights.tolist() if self.weights is not None else None,
+        }
 
 
 # Audit F7: the screen mapper family is fixed; compare_and_select_mapper() is diagnostic only.
@@ -920,6 +1073,7 @@ def evaluate_mapper_predictions(
     y_pred: np.ndarray,
     screen_width: int = 1920,
     screen_height: int = 1080,
+    y_raw_pred: Optional[np.ndarray] = None,
 ) -> Dict[str, float]:
     """
     Calculate comprehensive numerical error metrics on predicted coordinates.
@@ -929,6 +1083,7 @@ def evaluate_mapper_predictions(
         y_pred: Model predictions of shape (N, 2) in [0.0, 1.0].
         screen_width: Screen width in pixels.
         screen_height: Screen height in pixels.
+        y_raw_pred: Optional unclipped raw predictions of shape (N, 2) to evaluate overshoot and unclipped error.
 
     Returns:
         Dictionary of error metrics.
@@ -958,11 +1113,24 @@ def evaluate_mapper_predictions(
     median_euclidean_px = float(np.median(euclidean_px))
     max_euclidean_px = float(np.max(euclidean_px))
 
-    return {
+    signed_bias_x = float(np.mean(err_x))
+    signed_bias_y = float(np.mean(err_y))
+    signed_bias_x_px = float(np.mean(err_px_x))
+    signed_bias_y_px = float(np.mean(err_px_y))
+
+    metrics: Dict[str, Any] = {
         "mae_x": mae_x,
         "mae_y": mae_y,
         "rmse_x": rmse_x,
         "rmse_y": rmse_y,
+        "mae_x_pixels": mae_x * float(screen_width),
+        "mae_y_pixels": mae_y * float(screen_height),
+        "rmse_x_pixels": rmse_x * float(screen_width),
+        "rmse_y_pixels": rmse_y * float(screen_height),
+        "signed_bias_x": signed_bias_x,
+        "signed_bias_y": signed_bias_y,
+        "signed_bias_x_pixels": signed_bias_x_px,
+        "signed_bias_y_pixels": signed_bias_y_px,
         "mean_euclidean_norm": mean_euclidean_norm,
         "median_euclidean_norm": median_euclidean_norm,
         "max_euclidean_norm": max_euclidean_norm,
@@ -970,6 +1138,44 @@ def evaluate_mapper_predictions(
         "median_euclidean_pixels": median_euclidean_px,
         "max_euclidean_pixels": max_euclidean_px,
     }
+
+    # Evaluate raw unclipped predictions if available
+    raw_arr = np.asarray(y_raw_pred, dtype=np.float64) if y_raw_pred is not None else None
+    if raw_arr is not None and raw_arr.shape == y_true.shape:
+        r_err_x = raw_arr[:, 0] - y_true[:, 0]
+        r_err_y = raw_arr[:, 1] - y_true[:, 1]
+        r_px_x = r_err_x * float(screen_width)
+        r_px_y = r_err_y * float(screen_height)
+        r_e_px = np.sqrt(r_px_x ** 2 + r_px_y ** 2)
+
+        overshoots = (raw_arr[:, 0] < 0.0) | (raw_arr[:, 0] > 1.0) | (raw_arr[:, 1] < 0.0) | (raw_arr[:, 1] > 1.0)
+        overshoot_cnt = int(np.sum(overshoots))
+        overshoot_pct = float(overshoot_cnt / len(raw_arr) * 100.0)
+
+        dx_out = np.maximum(0.0, np.maximum(-raw_arr[:, 0], raw_arr[:, 0] - 1.0)) * float(screen_width)
+        dy_out = np.maximum(0.0, np.maximum(-raw_arr[:, 1], raw_arr[:, 1] - 1.0)) * float(screen_height)
+        max_overshoot_px = float(np.max(np.sqrt(dx_out**2 + dy_out**2))) if overshoot_cnt > 0 else 0.0
+
+        metrics.update({
+            "raw_mae_x": float(np.mean(np.abs(r_err_x))),
+            "raw_mae_y": float(np.mean(np.abs(r_err_y))),
+            "raw_rmse_x": float(np.sqrt(np.mean(r_err_x ** 2))),
+            "raw_rmse_y": float(np.sqrt(np.mean(r_err_y ** 2))),
+            "raw_mae_x_pixels": float(np.mean(np.abs(r_px_x))),
+            "raw_mae_y_pixels": float(np.mean(np.abs(r_px_y))),
+            "raw_rmse_x_pixels": float(np.sqrt(np.mean(r_px_x ** 2))),
+            "raw_rmse_y_pixels": float(np.sqrt(np.mean(r_px_y ** 2))),
+            "raw_mean_euclidean_pixels": float(np.mean(r_e_px)),
+            "raw_median_euclidean_pixels": float(np.median(r_e_px)),
+            "raw_max_euclidean_pixels": float(np.max(r_e_px)),
+            "raw_signed_bias_x_pixels": float(np.mean(r_px_x)),
+            "raw_signed_bias_y_pixels": float(np.mean(r_px_y)),
+            "raw_overshoot_count": overshoot_cnt,
+            "raw_overshoot_pct": overshoot_pct,
+            "max_overshoot_pixels": max_overshoot_px,
+        })
+
+    return metrics
 
 
 def _run_loocv_metrics(
@@ -1044,6 +1250,11 @@ def compare_and_select_mapper(
     best_by_family: Dict[str, Tuple[Dict[str, float], Dict[str, float], BaseGazeMapper, float]] = {}
 
     for fam_name, cls, alphas, complexity_tiebreak in cand_specs:
+        is_underdetermined = bool(fam_name in ("linear", "polynomial", "decoupled_polynomial", "compact_polynomial"))
+        # Audit Phase 1: On small calibration sets (N <= 12), coupled linear and high-dimensional
+        # polynomial mappers are underdetermined and must not be automatically selected.
+        is_selectable = (fam_name in ("pure_decoupled_linear", "compact_linear", "decoupled_linear")) if n_samples <= 12 else True
+
         for a in alphas:
             fitted = cls(ridge_alpha=a, use_scaler=use_scaler).fit(X_tr, y_tr)
             train_met = evaluate_mapper_predictions(y_tr, fitted.predict(X_tr), screen_width, screen_height)
@@ -1069,6 +1280,8 @@ def compare_and_select_mapper(
                 "eval_metrics": eval_met,
                 "train_metrics": train_met,
                 "mapper": fitted,
+                "selectable": is_selectable,
+                "underdetermined": is_underdetermined,
             }
             benchmarks.append(entry)
 
@@ -1076,7 +1289,8 @@ def compare_and_select_mapper(
             if prev_best is None or eval_met["mean_euclidean_norm"] < prev_best[0]["mean_euclidean_norm"]:
                 best_by_family[fam_name] = (eval_met, train_met, fitted, a)
 
-    best_entry = min(benchmarks, key=lambda b: b["selection_score"])
+    selectable_benchmarks = [b for b in benchmarks if b.get("selectable", True)]
+    best_entry = min(selectable_benchmarks or benchmarks, key=lambda b: b["selection_score"])
     selected: BaseGazeMapper = best_entry["mapper"]
     selected_type: str = best_entry["model_type"]
     selected_alpha: float = float(best_entry["ridge_alpha"])
@@ -1114,6 +1328,8 @@ def compare_and_select_mapper(
                 "ridge_alpha": b["ridge_alpha"],
                 "mean_euclidean_pixels": round(b["eval_metrics"]["mean_euclidean_pixels"], 2),
                 "train_mean_pixels": round(b["train_metrics"]["mean_euclidean_pixels"], 2),
+                "selectable": b.get("selectable", True),
+                "underdetermined": b.get("underdetermined", False),
             }
             for b in benchmarks
         ],

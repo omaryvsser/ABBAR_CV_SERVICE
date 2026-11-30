@@ -101,9 +101,12 @@ class ScreenGazeOutput:
     is_calibrated: bool
     tracking_quality: str
     confidence: float
+    raw_gaze_x: Optional[float] = None
+    raw_gaze_y: Optional[float] = None
+    is_clipped: bool = False
 
     def to_dict(self) -> Dict[str, Any]:
-        return {
+        d = {
             "gaze_x": round(self.gaze_x, 4) if self.gaze_x is not None else None,
             "gaze_y": round(self.gaze_y, 4) if self.gaze_y is not None else None,
             "pixel_x": self.pixel_x,
@@ -112,6 +115,13 @@ class ScreenGazeOutput:
             "tracking_quality": self.tracking_quality,
             "confidence": round(self.confidence, 4),
         }
+        if self.raw_gaze_x is not None:
+            d["raw_gaze_x"] = round(self.raw_gaze_x, 4)
+        if self.raw_gaze_y is not None:
+            d["raw_gaze_y"] = round(self.raw_gaze_y, 4)
+        if self.is_clipped:
+            d["is_clipped"] = True
+        return d
 
 
 @dataclass(frozen=True)

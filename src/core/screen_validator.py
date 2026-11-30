@@ -116,6 +116,14 @@ class ValidationTrialRecord:
     raw_y: Optional[float] = None
     head_yaw: Optional[float] = None
     head_pitch: Optional[float] = None
+    raw_predicted_x: Optional[float] = None
+    raw_predicted_y: Optional[float] = None
+    raw_error_x: Optional[float] = None
+    raw_error_y: Optional[float] = None
+    raw_pixel_error_x: Optional[float] = None
+    raw_pixel_error_y: Optional[float] = None
+    raw_euclidean_error_pixels: Optional[float] = None
+    is_clipped: Optional[bool] = None
 
     def __post_init__(self) -> None:
         if self.error_x is not None:
@@ -137,6 +145,26 @@ class ValidationTrialRecord:
             if diag > 0.0:
                 self.error_pct_diagonal = (self.euclidean_error_pixels / diag) * 100.0
 
+        # Raw unclipped prediction error derivations
+        if self.raw_predicted_x is not None and self.actual_x is not None:
+            if self.raw_error_x is None:
+                self.raw_error_x = self.raw_predicted_x - self.actual_x
+            if self.raw_pixel_error_x is None:
+                self.raw_pixel_error_x = self.raw_error_x * float(self.screen_width)
+        if self.raw_predicted_y is not None and self.actual_y is not None:
+            if self.raw_error_y is None:
+                self.raw_error_y = self.raw_predicted_y - self.actual_y
+            if self.raw_pixel_error_y is None:
+                self.raw_pixel_error_y = self.raw_error_y * float(self.screen_height)
+        if self.raw_pixel_error_x is not None and self.raw_pixel_error_y is not None:
+            if self.raw_euclidean_error_pixels is None:
+                self.raw_euclidean_error_pixels = float(math.hypot(self.raw_pixel_error_x, self.raw_pixel_error_y))
+        if self.is_clipped is None and self.raw_predicted_x is not None and self.predicted_x is not None:
+            self.is_clipped = bool(
+                abs(self.raw_predicted_x - self.predicted_x) > 1e-5
+                or (self.raw_predicted_y is not None and self.predicted_y is not None and abs(self.raw_predicted_y - self.predicted_y) > 1e-5)
+            )
+
     def to_csv_dict(self) -> Dict[str, Any]:
         """Convert record to CSV column dictionary."""
         return {
@@ -152,17 +180,23 @@ class ValidationTrialRecord:
             "actual_y": round(self.actual_y, 4),
             "predicted_x": round(self.predicted_x, 4) if self.predicted_x is not None else None,
             "predicted_y": round(self.predicted_y, 4) if self.predicted_y is not None else None,
+            "raw_predicted_x": round(self.raw_predicted_x, 4) if self.raw_predicted_x is not None else (round(self.predicted_x, 4) if self.predicted_x is not None else None),
+            "raw_predicted_y": round(self.raw_predicted_y, 4) if self.raw_predicted_y is not None else (round(self.predicted_y, 4) if self.predicted_y is not None else None),
             "error_x": round(self.error_x, 4) if self.error_x is not None else None,
             "error_y": round(self.error_y, 4) if self.error_y is not None else None,
             "abs_error_x": round(self.abs_error_x, 4) if self.abs_error_x is not None else None,
             "abs_error_y": round(self.abs_error_y, 4) if self.abs_error_y is not None else None,
             "pixel_error_x": round(self.pixel_error_x, 2) if self.pixel_error_x is not None else None,
             "pixel_error_y": round(self.pixel_error_y, 2) if self.pixel_error_y is not None else None,
+            "raw_pixel_error_x": round(self.raw_pixel_error_x, 2) if self.raw_pixel_error_x is not None else (round(self.pixel_error_x, 2) if self.pixel_error_x is not None else None),
+            "raw_pixel_error_y": round(self.raw_pixel_error_y, 2) if self.raw_pixel_error_y is not None else (round(self.pixel_error_y, 2) if self.pixel_error_y is not None else None),
             "euclidean_error_normalized": round(self.euclidean_error_norm, 4) if self.euclidean_error_norm is not None else None,
             "euclidean_error_pixels": round(self.euclidean_error_pixels, 2) if self.euclidean_error_pixels is not None else None,
+            "raw_euclidean_error_pixels": round(self.raw_euclidean_error_pixels, 2) if self.raw_euclidean_error_pixels is not None else (round(self.euclidean_error_pixels, 2) if self.euclidean_error_pixels is not None else None),
             "error_pct_diagonal": round(self.error_pct_diagonal, 2) if self.error_pct_diagonal is not None else None,
             "target_hit": int(self.target_hit) if self.target_hit is not None else None,
             "target_boundary": self.target_boundary,
+            "is_clipped": int(self.is_clipped) if self.is_clipped is not None else 0,
             "screen_width": self.screen_width,
             "screen_height": self.screen_height,
             "tracking_quality": self.tracking_quality,
@@ -277,6 +311,18 @@ class AccuracySummary:
     validation_status: str = "COMPLETED"
     failure_reason: Optional[str] = None
     coordinate_convention: str = "interface_left0_right1_v1"
+    raw_mean_error_pixels: Optional[float] = None
+    raw_median_error_pixels: Optional[float] = None
+    raw_max_error_pixels: Optional[float] = None
+    raw_mae_x_px: Optional[float] = None
+    raw_mae_y_px: Optional[float] = None
+    raw_rmse_x_px: Optional[float] = None
+    raw_rmse_y_px: Optional[float] = None
+    raw_signed_bias_x_px: Optional[float] = None
+    raw_signed_bias_y_px: Optional[float] = None
+    raw_overshoot_count: int = 0
+    raw_overshoot_pct: float = 0.0
+    max_raw_overshoot_px: float = 0.0
 
     def to_csv_dict(self) -> Dict[str, Any]:
         """Convert summary to CSV dictionary."""
@@ -379,6 +425,20 @@ class AccuracySummary:
                 "p90_euclidean_pixels": round(self.p90_error_pixels, 2) if self.p90_error_pixels is not None else None,
                 "max_euclidean_pixels": round(self.max_error_pixels, 2),
                 "max_error_pct_diagonal": round(self.max_error_pct_diagonal, 2),
+            },
+            "raw_predictions": {
+                "raw_mean_error_pixels": round(self.raw_mean_error_pixels, 2) if self.raw_mean_error_pixels is not None else None,
+                "raw_median_error_pixels": round(self.raw_median_error_pixels, 2) if self.raw_median_error_pixels is not None else None,
+                "raw_max_error_pixels": round(self.raw_max_error_pixels, 2) if self.raw_max_error_pixels is not None else None,
+                "raw_mae_x_px": round(self.raw_mae_x_px, 2) if self.raw_mae_x_px is not None else None,
+                "raw_mae_y_px": round(self.raw_mae_y_px, 2) if self.raw_mae_y_px is not None else None,
+                "raw_rmse_x_px": round(self.raw_rmse_x_px, 2) if self.raw_rmse_x_px is not None else None,
+                "raw_rmse_y_px": round(self.raw_rmse_y_px, 2) if self.raw_rmse_y_px is not None else None,
+                "raw_signed_bias_x_px": round(self.raw_signed_bias_x_px, 2) if self.raw_signed_bias_x_px is not None else None,
+                "raw_signed_bias_y_px": round(self.raw_signed_bias_y_px, 2) if self.raw_signed_bias_y_px is not None else None,
+                "overshoot_count": self.raw_overshoot_count,
+                "overshoot_pct": round(self.raw_overshoot_pct, 2),
+                "max_overshoot_px": round(self.max_raw_overshoot_px, 2),
             },
             "threshold_analysis": {
                 "screen_diagonal_pixels": round(self.screen_diagonal_px, 1),
@@ -914,8 +974,19 @@ class ScreenValidator:
             pitch_val = float(median_features[9] * 30.0) if len(median_features) >= 10 else None
 
             assert self.mapper is not None
-            pred = self.mapper.predict(median_features)
-            pred_x, pred_y = float(pred[0]), float(pred[1])
+            if hasattr(self.mapper, "predict_both"):
+                pred, raw_pred = self.mapper.predict_both(median_features)
+                pred_x, pred_y = float(pred[0]), float(pred[1])
+                raw_pred_x, raw_pred_y = float(raw_pred[0]), float(raw_pred[1])
+            elif hasattr(self.mapper, "predict_raw"):
+                raw_pred = self.mapper.predict_raw(median_features)
+                pred = self.mapper.predict(median_features)
+                pred_x, pred_y = float(pred[0]), float(pred[1])
+                raw_pred_x, raw_pred_y = float(raw_pred[0]), float(raw_pred[1])
+            else:
+                pred = self.mapper.predict(median_features)
+                pred_x, pred_y = float(pred[0]), float(pred[1])
+                raw_pred_x, raw_pred_y = pred_x, pred_y
 
             # Exact errors: error_x = predicted_x - actual_x
             err_x = pred_x - target.x
@@ -939,6 +1010,7 @@ class ScreenValidator:
         else:
             raw_x_val, raw_y_val, yaw_val, pitch_val = None, None, None, None
             pred_x, pred_y = None, None
+            raw_pred_x, raw_pred_y = None, None
             err_x, err_y = None, None
             abs_x, abs_y = None, None
             err_px_x, err_px_y = None, None
@@ -962,6 +1034,8 @@ class ScreenValidator:
             actual_y=target.y,
             predicted_x=pred_x,
             predicted_y=pred_y,
+            raw_predicted_x=raw_pred_x,
+            raw_predicted_y=raw_pred_y,
             error_x=err_x,
             error_y=err_y,
             abs_error_x=abs_x,
@@ -1330,6 +1404,18 @@ class ScreenValidator:
             normalization_method=norm_method,
             training_sample_count=train_count,
             training_metrics=self.training_metrics,
+            raw_mean_error_pixels=calc.get("raw_mean_error_pixels"),
+            raw_median_error_pixels=calc.get("raw_median_error_pixels"),
+            raw_max_error_pixels=calc.get("raw_max_error_pixels"),
+            raw_mae_x_px=calc.get("raw_mae_x_px"),
+            raw_mae_y_px=calc.get("raw_mae_y_px"),
+            raw_rmse_x_px=calc.get("raw_rmse_x_px"),
+            raw_rmse_y_px=calc.get("raw_rmse_y_px"),
+            raw_signed_bias_x_px=calc.get("raw_signed_bias_x_px"),
+            raw_signed_bias_y_px=calc.get("raw_signed_bias_y_px"),
+            raw_overshoot_count=int(calc.get("raw_overshoot_count", 0)),
+            raw_overshoot_pct=float(calc.get("raw_overshoot_pct", 0.0)),
+            max_raw_overshoot_px=float(calc.get("max_raw_overshoot_px", 0.0)),
             screen_resolution=f"{self.screen_width}x{self.screen_height}",
             evaluation_timestamp=time.time(),
             target_accuracies=target_accs,
